@@ -26,7 +26,7 @@ namespace ppb
      */
     struct VAdd
     {
-        constexpr auto operator()(
+        ALPAKA_FN_ACC auto operator()(
             alpaka::concepts::Simd auto const& a,
             alpaka::concepts::Simd auto const& b) const
         {

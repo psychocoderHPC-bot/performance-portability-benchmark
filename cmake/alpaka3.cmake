@@ -37,8 +37,25 @@ target_compile_definitions(alpaka3 INTERFACE
     ALPAKA_DISABLE_HWLOC
 )
 
-get_property(PPB_ALPAKA3_LANGUAGES GLOBAL PROPERTY ENABLED_LANGUAGES)
-if ("CUDA" IN_LIST PPB_ALPAKA3_LANGUAGES)
+# Select the Alpaka v3 backend from the requested PPB targets.  CMake may
+# enable the CUDA language for other backends even when PPB_ENABLE_CUDA is off.
+set(PPB_ALPAKA3_WITH_CUDA OFF)
+set(PPB_ALPAKA3_WITH_HIP OFF)
+if (PPB_ENABLE_CUDA)
+    set(PPB_ALPAKA3_WITH_CUDA ON)
+elseif (PPB_ENABLE_HIP)
+    set(PPB_ALPAKA3_WITH_HIP ON)
+endif ()
+
+if (PPB_ALPAKA3_WITH_HIP)
+    target_compile_definitions(alpaka3 INTERFACE
+        ALPAKA_CMAKE_TARGET_HIP
+        ALPAKA_CMAKE_TARGET_HIP_FINALIZE_CALLED
+    )
+    target_compile_features(alpaka3 INTERFACE cxx_std_20)
+endif ()
+
+if (PPB_ALPAKA3_WITH_CUDA)
     target_compile_definitions(alpaka3 INTERFACE
         ALPAKA_CMAKE_TARGET_CUDA
         ALPAKA_CMAKE_TARGET_CUDA_FINALIZE_CALLED
@@ -65,7 +82,7 @@ endif ()
 # compiled with CUDA in place instead of being copied.
 function(ppb_alpaka3_finalize target)
     target_link_libraries(${target} PUBLIC alpaka3::alpaka)
-    if ("CUDA" IN_LIST PPB_ALPAKA3_LANGUAGES)
+    if (PPB_ALPAKA3_WITH_CUDA)
         get_target_property(_ppb_sources ${target} SOURCES)
         foreach (_ppb_source IN LISTS _ppb_sources)
             if (_ppb_source MATCHES "\\.(cpp|cxx|cc)$")
@@ -76,6 +93,17 @@ function(ppb_alpaka3_finalize target)
             CUDA_STANDARD 20
             CUDA_STANDARD_REQUIRED ON
         )
+    elseif (PPB_ALPAKA3_WITH_HIP)
+        get_target_property(_ppb_sources ${target} SOURCES)
+        foreach (_ppb_source IN LISTS _ppb_sources)
+            if (_ppb_source MATCHES "\\.(cpp|cxx|cc)$")
+                set_source_files_properties("${_ppb_source}" PROPERTIES LANGUAGE HIP)
+            endif ()
+        endforeach ()
+        set_target_properties(${target} PROPERTIES
+            HIP_STANDARD 20
+            HIP_STANDARD_REQUIRED ON
+        )
     else ()
         # Match the Kokkos CPU configuration, which is built with native
         # vectorization enabled.  Without this the scalar and Simd loops are
@@ -83,5 +111,7 @@ function(ppb_alpaka3_finalize target)
         if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
             target_compile_options(${target} PRIVATE -march=native -mtune=native)
         endif ()
+        find_package(OpenMP REQUIRED COMPONENTS CXX)
+        target_link_libraries(${target} PRIVATE OpenMP::OpenMP_CXX)
     endif ()
 endfunction()

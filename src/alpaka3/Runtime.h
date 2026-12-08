@@ -22,10 +22,14 @@ namespace ppb::alpaka3
     inline constexpr auto deviceSpec
         = alpaka::onHost::DeviceSpec{alpaka::api::cuda, alpaka::deviceKind::nvidiaGpu};
     inline constexpr auto computeExec = alpaka::exec::gpuCuda;
+#elif defined(ALPAKA_CMAKE_TARGET_HIP)
+    inline constexpr auto deviceSpec
+        = alpaka::onHost::DeviceSpec{alpaka::api::hip, alpaka::deviceKind::amdGpu};
+    inline constexpr auto computeExec = alpaka::exec::gpuHip;
 #else
     inline constexpr auto deviceSpec
         = alpaka::onHost::DeviceSpec{alpaka::api::host, alpaka::deviceKind::cpu};
-    inline constexpr auto computeExec = alpaka::exec::cpuSerial;
+    inline constexpr auto computeExec = alpaka::exec::cpuOmpBlocks;
 #endif
 
     /** Create the first device matching the compile-time selected specification. */
