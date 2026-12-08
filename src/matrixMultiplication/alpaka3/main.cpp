@@ -6,7 +6,7 @@
 #include "matrixMultiplication/MatrixMultiplication.h"
 
 BENCHMARK(ppb::MatrixMultiplication<ppb::ImplAlpaka3<ppb::MatrixMultiplicationBenchmarkConf::float_type>>::benchmark)
-    ->Name("MatMul")
+    ->Name("MatrixMultiplication")
     ->RangeMultiplier(2)
     ->Range(ppb::MatrixMultiplicationBenchmarkConf::MIN_SIZE, ppb::MatrixMultiplicationBenchmarkConf::MAX_SIZE)
 #ifdef PPB_MEASURE_ONLY_KERNEL
