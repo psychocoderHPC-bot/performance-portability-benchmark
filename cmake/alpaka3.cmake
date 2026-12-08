@@ -76,5 +76,12 @@ function(ppb_alpaka3_finalize target)
             CUDA_STANDARD 20
             CUDA_STANDARD_REQUIRED ON
         )
+    else ()
+        # Match the Kokkos CPU configuration, which is built with native
+        # vectorization enabled.  Without this the scalar and Simd loops are
+        # compiled for the generic x86-64 baseline.
+        if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(${target} PRIVATE -march=native -mtune=native)
+        endif ()
     endif ()
 endfunction()

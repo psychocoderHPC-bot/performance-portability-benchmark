@@ -16,12 +16,14 @@ namespace ppb
 
         /** Column-major C = A * B, A is MxK, B is KxN, C is MxN.
          *
-         * The views carry the two-dimensional extents and the thread block computes a
-         * 16x16 output tile from shared-memory A and B tiles. The column-major layout is
-         * represented with x = column and y = row because Alpaka keeps the last index
-         * dimension contiguous.
+         * The kernel follows the Alpaka SGEMM shared-memory example. The tile load is
+         * distributed with makeIdxMap over the actual block threads, so the same kernel
+         * also works when a block has a single worker. Each thread keeps its output
+         * values in registers while iterating over the k tiles.
+         *
+         * The views use x = column and y = row because Alpaka keeps the last index
+         * dimension contiguous, which is the row for the column-major data.
          */
-#if defined(ALPAKA_CMAKE_TARGET_CUDA)
         template<typename FloatType, typename T_View>
         struct MatMulKernel
         {
@@ -29,98 +31,85 @@ namespace ppb
                 auto const& acc,
                 T_View const A,
                 T_View const B,
-                T_View C,
-                IdxVec const numTiles) const
+                T_View C) const
             {
-                using SharedExtent = alpaka::CVec<std::size_t, tileSize, tileSize>;
-                auto tileA = alpaka::onAcc::declareSharedMdArray<FloatType, alpaka::uniqueId()>(acc, SharedExtent{});
-                auto tileB = alpaka::onAcc::declareSharedMdArray<FloatType, alpaka::uniqueId()>(acc, SharedExtent{});
+                using namespace alpaka;
 
-                auto const extentsC = C.getExtents();
-                // extents are {columns, rows}; x() is the last component.
-                std::size_t const M = extentsC.x();
-                std::size_t const N = extentsC.y();
-                std::size_t const K = A.getExtents().y();
+                // The pinned Alpaka v3 version does not expose acc[frame::extent].
+                // The frame extent is the compile-time tile size used by the host.
+                constexpr auto frameExtentMD = CVec<std::size_t, tileSize, tileSize>{};
 
-                for (auto tile : alpaka::onAcc::makeIdxMap(
-                         acc,
-                         alpaka::onAcc::worker::blocksInGrid,
-                         alpaka::IdxRange{numTiles}))
+                using IndexType = typename ALPAKA_TYPEOF(C.getExtents())::index_type;
+                std::size_t const K = A.getExtents()[0];
+
+                for(auto tileOffsetMD : onAcc::makeIdxMap(
+                        acc,
+                        onAcc::worker::blocksInGrid,
+                        IdxRange{
+                            ALPAKA_TYPEOF(C.getExtents())::fill(0),
+                            C.getExtents(),
+                            frameExtentMD}))
                 {
-                    // Vec::x() is the last (contiguous) component. numTiles is
-                    // {columns, rows}, so x is the row tile and y the column tile.
-                    std::size_t const colBase = tile.y() * tileSize;
-                    std::size_t const rowBase = tile.x() * tileSize;
+                    auto sharedATile = onAcc::declareSharedMdArray<FloatType, uniqueId()>(acc, frameExtentMD);
+                    auto sharedBTile = onAcc::declareSharedMdArray<FloatType, uniqueId()>(acc, frameExtentMD);
+                    auto sharedCTile = onAcc::declareSharedMdArray<FloatType, uniqueId()>(acc, frameExtentMD);
 
-                    for (auto local : alpaka::onAcc::makeIdxMap(
-                             acc,
-                             alpaka::onAcc::worker::threadsInBlock,
-                             alpaka::IdxRange{SharedExtent{}}))
+                    for(auto outIdx : onAcc::makeIdxMap(
+                            acc,
+                            onAcc::worker::threadsInBlock,
+                            IdxRange{frameExtentMD}))
+                        sharedCTile[outIdx] = FloatType{0};
+
+                    for(IndexType chunkOffset = 0; chunkOffset < K; chunkOffset += frameExtentMD[0])
                     {
-                        // Vec::x() is the last (contiguous) component. The local index
-                        // is {column, row}, so x is the row and y the column.
-                        std::size_t const col = local.y();
-                        std::size_t const row = local.x();
-
-                        FloatType sum = FloatType{0};
-                        for (std::size_t k0 = 0; k0 < K; k0 += tileSize)
+                        for(auto tileElem : onAcc::makeIdxMap(
+                                acc,
+                                onAcc::worker::threadsInBlock,
+                                IdxRange{frameExtentMD}))
                         {
-                            // Load A and B with the layout of their contiguous dimension:
-                            // A(k,row) and B(col,k). Both global reads are coalesced along
-                            // the row, respectively k, direction.
-                            std::size_t const aK = k0 + col;
-                            std::size_t const aRow = rowBase + row;
-                            tileA[alpaka::Vec{col, row}]
-                                = (aK < K && aRow < M) ? A[alpaka::Vec{aK, aRow}] : FloatType{0};
+                            std::size_t const aK = chunkOffset + tileElem[0];
+                            std::size_t const aRow = tileOffsetMD[1] + tileElem[1];
+                            std::size_t const bCol = tileOffsetMD[0] + tileElem[0];
+                            std::size_t const bK = chunkOffset + tileElem[1];
 
-                            std::size_t const bK = k0 + row;
-                            std::size_t const bCol = colBase + col;
-                            tileB[alpaka::Vec{col, row}]
-                                = (bK < K && bCol < N) ? B[alpaka::Vec{bCol, bK}] : FloatType{0};
-
-                            alpaka::onAcc::syncBlockThreads(acc);
-
-                            for (std::size_t kk = 0; kk < tileSize; ++kk)
-                                sum += tileA[alpaka::Vec{kk, row}] * tileB[alpaka::Vec{col, kk}];
-
-                            alpaka::onAcc::syncBlockThreads(acc);
+                            sharedATile[tileElem] = (aK < K && aRow < C.getExtents()[1])
+                                                        ? A[Vec{aK, aRow}]
+                                                        : FloatType{0};
+                            sharedBTile[tileElem] = (bK < K && bCol < C.getExtents()[0])
+                                                        ? B[Vec{bCol, bK}]
+                                                        : FloatType{0};
                         }
 
-                        std::size_t const outRow = rowBase + row;
-                        std::size_t const outCol = colBase + col;
-                        if (outRow < M && outCol < N)
-                            C[alpaka::Vec{outCol, outRow}] = sum;
+                        onAcc::syncBlockThreads(acc);
+
+                        for(auto outIdx : onAcc::makeIdxMap(
+                                acc,
+                                onAcc::worker::threadsInBlock,
+                                IdxRange{frameExtentMD}))
+                        {
+                            FloatType sum = FloatType{0};
+                            for(IndexType k = 0; k < frameExtentMD[0]; ++k)
+                                sum += sharedATile[Vec{k, outIdx[1]}]
+                                       * sharedBTile[Vec{outIdx[0], k}];
+                            sharedCTile[outIdx] += sum;
+                        }
+
+                        onAcc::syncBlockThreads(acc);
+                    }
+
+                    for(auto outIdx : onAcc::makeIdxMap(
+                            acc,
+                            onAcc::worker::threadsInBlock,
+                            IdxRange{frameExtentMD}))
+                    {
+                        std::size_t const outCol = tileOffsetMD[0] + outIdx[0];
+                        std::size_t const outRow = tileOffsetMD[1] + outIdx[1];
+                        if(outCol < C.getExtents()[0] && outRow < C.getExtents()[1])
+                            C[Vec{outCol, outRow}] = sharedCTile[outIdx];
                     }
                 }
             }
         };
-#else
-        /** Scalar host fallback: one output element per thread and no shared tile. */
-        template<typename FloatType, typename T_View>
-        struct MatMulKernel
-        {
-            ALPAKA_FN_ACC void operator()(auto const& acc, T_View const A, T_View const B, T_View C) const
-            {
-                auto const extentsC = C.getExtents();
-                // A is {k, rows}; x() is the last component (rows), y() is k.
-                std::size_t const K = A.getExtents().y();
-                for (auto idx : alpaka::onAcc::makeIdxMap(
-                         acc,
-                         alpaka::onAcc::worker::threadsInGrid,
-                         alpaka::IdxRange{extentsC}))
-                {
-                    // Vec::x() is the last (contiguous) component. The range is
-                    // {columns, rows}, so x is the row and y the column.
-                    auto const col = idx.y();
-                    auto const row = idx.x();
-                    FloatType sum = FloatType{0};
-                    for (std::size_t k = 0; k < K; ++k)
-                        sum += A[alpaka::Vec{k, row}] * B[alpaka::Vec{col, k}];
-                    C[alpaka::Vec{col, row}] = sum;
-                }
-            }
-        };
-#endif
     } // namespace
 
     template<typename FloatType>
@@ -159,15 +148,11 @@ namespace ppb
 
         using View = decltype(devA.getView());
         MatMulKernel<FloatType, View> kernel;
-#if defined(ALPAKA_CMAKE_TARGET_CUDA)
-        IdxVec const tileExtent{tileSize, tileSize};
-        IdxVec const numTiles = alpaka::divCeil(extentC, tileExtent);
-        auto frameSpec = alpaka::onHost::FrameSpec{numTiles, tileExtent, alpaka3::computeExec};
-        auto const taskKernel = alpaka::KernelBundle{kernel, devA, devB, devC, numTiles};
-#else
-        auto frameSpec = alpaka::onHost::getFrameSpec(device, alpaka3::computeExec, extentC);
+        IdxVec const frameExtent{tileSize, tileSize};
+        IdxVec const frameCount = alpaka::divCeil(extentC, frameExtent);
+        auto frameSpec = alpaka::onHost::FrameSpec{frameCount, frameExtent, alpaka3::computeExec};
+
         auto const taskKernel = alpaka::KernelBundle{kernel, devA, devB, devC};
-#endif
 
         PPB_MARKER_GPU_START("matmul");
         const auto start = std::chrono::high_resolution_clock::now();
