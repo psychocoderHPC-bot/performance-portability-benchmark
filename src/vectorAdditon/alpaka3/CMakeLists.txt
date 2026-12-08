@@ -1,0 +1,3 @@
+add_executable(vec_alpaka3 Impl_Alpaka3.cpp)
+target_link_libraries(vec_alpaka3 PRIVATE vec_lib)
+ppb_alpaka3_finalize(vec_alpaka3)

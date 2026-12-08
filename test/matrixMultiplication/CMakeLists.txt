@@ -50,6 +50,10 @@ if (${PPB_ENABLE_Alpaka})
     add_subdirectory(alpaka)
 endif ()
 
+if (${PPB_ENABLE_Alpaka3})
+    add_subdirectory(alpaka3)
+endif ()
+
 if (${PPB_ENABLE_Kokkos})
     add_subdirectory(kokkos)
 endif ()

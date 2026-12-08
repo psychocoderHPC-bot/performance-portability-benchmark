@@ -1,0 +1,8 @@
+add_library(polyhedral_alpaka3_lib STATIC Impl_Alpaka3.cpp)
+target_link_libraries(polyhedral_alpaka3_lib PUBLIC polyhedral_lib)
+ppb_alpaka3_finalize(polyhedral_alpaka3_lib)
+
+add_executable(polyhedral_alpaka3 ${POLYHEDRAL_GRAVITY_ROOT_DIR}/main.cpp)
+target_compile_definitions(polyhedral_alpaka3 PRIVATE PARADIGM="Alpaka3")
+target_link_libraries(polyhedral_alpaka3 PUBLIC polyhedral_alpaka3_lib)
+ppb_alpaka3_finalize(polyhedral_alpaka3)

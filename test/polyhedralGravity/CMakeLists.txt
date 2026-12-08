@@ -5,11 +5,21 @@ function(create_polyhedral_test NAME)
     add_executable(polyhedral_${NAME}_test GravityModelTest.cpp TestMain.cpp)
 
     target_link_libraries(polyhedral_${NAME}_test
+            PRIVATE
             GTest::gtest
             GTest::gmock
             polyhedral_${NAME}_lib
     )
-    gtest_discover_tests(polyhedral_${NAME}_test DISCOVERY_MODE POST_BUILD)
+    if (PPB_ENABLE_Alpaka3 AND NAME STREQUAL "alpaka3")
+        # The test sources contain no Alpaka code; do not compile gtest with nvcc.
+        # polyhedral_alpaka3_lib links alpaka3::alpaka PUBLIC, so the include path and
+        # C++20 requirement reach the test target through the library.
+        # The variant shares the test suite names with the other backends; a prefix keeps
+        # the CTest entries distinct and lets `ctest -R alpaka3` select them.
+        gtest_discover_tests(polyhedral_${NAME}_test DISCOVERY_MODE POST_BUILD TEST_PREFIX "alpaka3.")
+    else ()
+        gtest_discover_tests(polyhedral_${NAME}_test DISCOVERY_MODE POST_BUILD)
+    endif ()
 endfunction()
 
 
@@ -49,6 +59,10 @@ endif()
 
 if (${PPB_ENABLE_Alpaka})
     create_polyhedral_test(alpaka)
+endif ()
+
+if (${PPB_ENABLE_Alpaka3})
+    create_polyhedral_test(alpaka3)
 endif ()
 
 if (${PPB_ENABLE_Kokkos})
