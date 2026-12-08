@@ -34,14 +34,15 @@ namespace ppb::alpaka3
         return alpaka::onHost::makeDeviceSelector(deviceSpec).makeDevice(0);
     }
 
-    /** Concrete device and queue types produced by the compile-time selected backend. */
+    /** Concrete device type produced by the compile-time selected backend. */
     using Device = decltype(makeDevice());
-    using Queue = decltype(std::declval<Device&>().makeQueue());
 
-    /** Number of elements one worker should process for the selected device. */
-    template<typename T>
-    inline uint32_t elementsPerThread(auto const& handle)
+    /** Create a blocking queue, matching the queue behaviour used by the Alpaka v2 backends. */
+    inline auto makeQueue(Device& device)
     {
-        return alpaka::getNumElemPerThread<T>(handle);
+        return device.makeQueue(alpaka::queueKind::blocking);
     }
+
+    /** Concrete blocking queue type produced by the compile-time selected backend. */
+    using Queue = decltype(makeQueue(std::declval<Device&>()));
 } // namespace ppb::alpaka3

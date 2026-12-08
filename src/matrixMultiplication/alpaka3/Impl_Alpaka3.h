@@ -13,9 +13,9 @@ namespace ppb
 {
     /** Alpaka v3 matrix multiplication.
      *
-     * Inputs and output are column-major, matching the shared benchmark. The kernel walks a flat
-     * one-dimensional index range with onAcc::makeIdxMap and reconstructs the column-major indices
-     * from it.
+     * Inputs and output are column-major, matching the shared benchmark. The kernel walks the
+     * two-dimensional MxN index range with onAcc::makeIdxMap; the views carry the extents and
+     * pitch, so the kernel needs no bounds check.
      */
     template<typename FloatType>
     class ImplAlpaka3

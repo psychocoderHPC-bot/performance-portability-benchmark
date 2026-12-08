@@ -2,6 +2,8 @@
 
 #include "common/Marker.h"
 
+#include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -13,15 +15,21 @@ namespace ppb
         using IdxVec = Alpaka3IdxVec;
 
         template<typename FloatType>
-        inline auto makeFrameSpec(std::size_t n, alpaka3::Queue const& queue)
+        inline auto makeFrameSpec(std::size_t n, alpaka3::Device& device)
         {
-            IdxVec const extent{n};
-            IdxVec chunkSize = 256;
-            uint32_t const elementsPerThread = alpaka3::elementsPerThread<FloatType>(queue);
-            return alpaka::onHost::FrameSpec{
-                alpaka::divCeil(extent, chunkSize * std::size_t(elementsPerThread)),
-                chunkSize,
-                alpaka3::computeExec};
+            // HACCmk frame heuristic: at least eight frames per multiprocessor, a
+            // power-of-two chunk size, and at least one warp per frame.
+            auto devProps = device.getDeviceProperties();
+            uint32_t suggestedNumFrames = devProps.multiProcessorCount * 8u;
+            int numeFrames = std::min(static_cast<int>(n), static_cast<int>(suggestedNumFrames));
+            int const numParticles = static_cast<int>(n);
+            uint32_t possibleChunkSize
+                = std::bit_floor(static_cast<uint32_t>(alpaka::divExZero(numParticles, numeFrames)));
+            uint32_t numElementsPerThread = alpaka::getNumElemPerThread<FloatType>(device);
+            uint32_t frameExtent = alpaka::divExZero(possibleChunkSize, numElementsPerThread);
+            frameExtent = std::bit_floor(frameExtent);
+            frameExtent = frameExtent < devProps.warpSize ? devProps.warpSize : frameExtent;
+            return alpaka::onHost::FrameSpec{numeFrames, static_cast<int>(frameExtent), alpaka3::computeExec};
         }
 
         template<typename T_View>
@@ -260,7 +268,7 @@ namespace ppb
     template<typename FloatType>
     ImplAlpaka3<FloatType>::ImplAlpaka3(const ParticleSimulationConfig<FloatType>& config)
         : _device(alpaka3::makeDevice())
-        , _queue(_device.makeQueue())
+        , _queue(alpaka3::makeQueue(_device))
         , _config{config}
         , _timings{}
     {
@@ -305,7 +313,7 @@ namespace ppb
             _particles->oldForceY.getView(),
             _particles->oldForceZ.getView()};
         PositionResetKernel<FloatType, View> kernel;
-        auto frameSpec = makeFrameSpec<FloatType>(n, _queue);
+        auto frameSpec = makeFrameSpec<FloatType>(n, _device);
         auto task = alpaka::KernelBundle{
             kernel,
             views,
@@ -345,7 +353,7 @@ namespace ppb
             _particles->oldForceY.getView(),
             _particles->oldForceZ.getView()};
         VelocityKernel<FloatType, View> kernel;
-        auto frameSpec = makeFrameSpec<FloatType>(n, _queue);
+        auto frameSpec = makeFrameSpec<FloatType>(n, _device);
         auto task = alpaka::KernelBundle{
             kernel,
             views,
@@ -381,7 +389,7 @@ namespace ppb
             _particles->oldForceY.getView(),
             _particles->oldForceZ.getView()};
         NativeForceKernel<FloatType, View> kernel;
-        auto frameSpec = makeFrameSpec<FloatType>(n, _queue);
+        auto frameSpec = makeFrameSpec<FloatType>(n, _device);
         auto task = alpaka::KernelBundle{
             kernel,
             views,

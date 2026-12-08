@@ -10,38 +10,36 @@ namespace ppb
 {
     namespace
     {
-        using IdxVec = alpaka::Vec<std::size_t, 1u>;
+        using IdxVec = alpaka::Vec<std::size_t, 2u>;
+        using FlatIdxVec = alpaka::Vec<std::size_t, 1u>;
 
-        /** Column-major C = A * B, A is MxK, B is KxN, C is MxN. */
-        template<typename FloatType>
+        /** Column-major C = A * B, A is MxK, B is KxN, C is MxN.
+         *
+         * The views carry the two-dimensional extents, so makeIdxMap walks exactly the
+         * MxN output elements and no bounds check is required.
+         */
+        template<typename FloatType, typename T_View>
         struct MatMulKernel
         {
-            ALPAKA_FN_ACC void operator()(
-                auto const& acc,
-                alpaka::concepts::IMdSpan auto const A,
-                alpaka::concepts::IMdSpan auto const B,
-                alpaka::concepts::IMdSpan auto C,
-                std::size_t M,
-                std::size_t N,
-                std::size_t K) const
+            ALPAKA_FN_ACC void operator()(auto const& acc, T_View const A, T_View const B, T_View C) const
             {
-                // nvcc 12.5 ICEs on a structured binding over makeIdxMap; use a named range variable.
+                auto const extents = C.getExtents();
+                std::size_t const K = A.getExtents().x();
+
+                // Alpaka views keep the last index dimension contiguous, so the
+                // column-major matrix is represented with x = column and y = row.
                 for (auto idx : alpaka::onAcc::makeIdxMap(
                          acc,
                          alpaka::onAcc::worker::threadsInGrid,
-                         alpaka::IdxRange{IdxVec{M * N}}))
+                         alpaka::IdxRange{extents}))
                 {
-                    const std::size_t flat = idx.x();
-                    const std::size_t row = flat % M;
-                    const std::size_t col = flat / M;
+                    auto const col = idx.x();
+                    auto const row = idx.y();
 
-                    if (row < M && col < N)
-                    {
-                        FloatType sum = FloatType{0};
-                        for (std::size_t k = 0; k < K; ++k)
-                            sum += A[row + k * M] * B[k + col * K];
-                        C[row + col * M] = sum;
-                    }
+                    FloatType sum = FloatType{0};
+                    for (std::size_t k = 0; k < K; ++k)
+                        sum += A[alpaka::Vec{k, row}] * B[alpaka::Vec{col, k}];
+                    C[alpaka::Vec{col, row}] = sum;
                 }
             }
         };
@@ -50,7 +48,7 @@ namespace ppb
     template<typename FloatType>
     ImplAlpaka3<FloatType>::ImplAlpaka3()
         : device(alpaka3::makeDevice())
-        , queue(device.makeQueue())
+        , queue(alpaka3::makeQueue(device))
     {
     }
 
@@ -63,37 +61,40 @@ namespace ppb
         const std::size_t resultSize = config.m * config.n;
         std::vector<FloatType> result(resultSize, FloatType{0});
 
-        const IdxVec extentA(config.m * config.k);
-        const IdxVec extentB(config.k * config.n);
-        const IdxVec extentC(config.m * config.n);
+        const IdxVec extentA(config.k, config.m);
+        const IdxVec extentB(config.n, config.k);
+        const IdxVec extentC(config.n, config.m);
 
-        auto hostA = alpaka::makeView(alpaka::api::host, a.data(), extentA);
-        auto hostB = alpaka::makeView(alpaka::api::host, b.data(), extentB);
+        // The shared benchmark stores matrices column-major. Alpaka keeps the last
+        // index dimension contiguous, so the strided dimension is x and the
+        // contiguous dimension is y.
+        const IdxVec pitchA{config.m * sizeof(FloatType), sizeof(FloatType)};
+        const IdxVec pitchB{config.k * sizeof(FloatType), sizeof(FloatType)};
+        const IdxVec pitchC{config.m * sizeof(FloatType), sizeof(FloatType)};
 
-        auto devA = alpaka::onHost::alloc<FloatType>(device, extentA);
-        auto devB = alpaka::onHost::alloc<FloatType>(device, extentB);
-        auto devC = alpaka::onHost::alloc<FloatType>(device, extentC);
+        auto hostA = alpaka::makeView(alpaka::api::host, a.data(), extentA, pitchA);
+        auto hostB = alpaka::makeView(alpaka::api::host, b.data(), extentB, pitchB);
+
+        auto devAFlat = alpaka::onHost::alloc<FloatType>(device, FlatIdxVec{config.m * config.k});
+        auto devBFlat = alpaka::onHost::alloc<FloatType>(device, FlatIdxVec{config.k * config.n});
+        auto devCFlat = alpaka::onHost::alloc<FloatType>(device, FlatIdxVec{config.m * config.n});
+        auto devA = alpaka::makeView(ALPAKA_TYPEOF(devAFlat)::getApi(), devAFlat.data(), extentA, pitchA);
+        auto devB = alpaka::makeView(ALPAKA_TYPEOF(devBFlat)::getApi(), devBFlat.data(), extentB, pitchB);
+        auto devC = alpaka::makeView(ALPAKA_TYPEOF(devCFlat)::getApi(), devCFlat.data(), extentC, pitchC);
 
         alpaka::onHost::memcpy(queue, devA, hostA);
         alpaka::onHost::memcpy(queue, devB, hostB);
         alpaka::onHost::wait(queue);
 
-        MatMulKernel<FloatType> kernel;
-        const IdxVec chunkSize{256};
-        const uint32_t elementsPerThread = alpaka3::elementsPerThread<FloatType>(queue);
-        auto frameSpec = alpaka::onHost::FrameSpec{
-            alpaka::divCeil(IdxVec{config.m * config.n}, chunkSize * elementsPerThread),
-            chunkSize,
-            alpaka3::computeExec};
+        using View = decltype(devA);
+        MatMulKernel<FloatType, View> kernel;
+        auto frameSpec = alpaka::onHost::getFrameSpec(device, alpaka3::computeExec, extentC);
 
         auto const taskKernel = alpaka::KernelBundle{
             kernel,
             devA,
             devB,
-            devC,
-            std::size_t(config.m),
-            std::size_t(config.n),
-            std::size_t(config.k)};
+            devC};
 
         PPB_MARKER_GPU_START("matmul");
         const auto start = std::chrono::high_resolution_clock::now();
@@ -105,7 +106,7 @@ namespace ppb
         const double elapsed_nanoseconds = static_cast<double>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
 
-        auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extentC);
+        auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extentC, pitchC);
         alpaka::onHost::memcpy(queue, resultView, devC);
         alpaka::onHost::wait(queue);
 

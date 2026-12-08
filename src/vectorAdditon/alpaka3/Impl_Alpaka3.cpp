@@ -13,6 +13,12 @@
 
 namespace ppb
 {
+    /** SIMD element-wise addition used by onHost::transform. */
+    constexpr auto vAdd = [](alpaka::concepts::Simd auto const& a, alpaka::concepts::Simd auto const& b)
+    {
+        return a + b;
+    };
+
     /** Alpaka v3 vector addition.
      *
      * The host vectors are wrapped in zero-copy views, the inputs are copied to the device and the
@@ -25,20 +31,9 @@ namespace ppb
         /** Float type of the implementation, required by the benchmark. */
         using float_type = FloatType;
 
-        struct AddFunctor
-        {
-            constexpr auto operator()(
-                auto const&,
-                alpaka::concepts::Simd auto const& a,
-                alpaka::concepts::Simd auto const& b) const
-            {
-                return a + b;
-            }
-        };
-
         Alpaka3Impl()
             : device(alpaka3::makeDevice())
-            , queue(device.makeQueue())
+            , queue(alpaka3::makeQueue(device))
         {
         }
 
@@ -63,7 +58,7 @@ namespace ppb
             alpaka::onHost::wait(queue);
 
             const auto start = std::chrono::high_resolution_clock::now();
-            alpaka::onHost::transform(queue, alpaka3::computeExec, devC, AddFunctor{}, devA, devB);
+            alpaka::onHost::transform(queue, alpaka3::computeExec, devC, vAdd, devA, devB);
             alpaka::onHost::wait(queue);
             const auto end = std::chrono::high_resolution_clock::now();
             const double elapsed_nanoseconds = static_cast<double>(
