@@ -11,7 +11,6 @@ namespace ppb
     namespace
     {
         using IdxVec = alpaka::Vec<std::size_t, 2u>;
-        using FlatIdxVec = alpaka::Vec<std::size_t, 1u>;
 
         constexpr std::size_t tileSize = 16u;
 
@@ -38,27 +37,30 @@ namespace ppb
                 auto tileB = alpaka::onAcc::declareSharedMdArray<FloatType, alpaka::uniqueId()>(acc, SharedExtent{});
 
                 auto const extentsC = C.getExtents();
-                std::size_t const M = extentsC.y();
-                std::size_t const N = extentsC.x();
-                std::size_t const K = A.getExtents().x();
+                // extents are {columns, rows}; x() is the last component.
+                std::size_t const M = extentsC.x();
+                std::size_t const N = extentsC.y();
+                std::size_t const K = A.getExtents().y();
 
                 for (auto tile : alpaka::onAcc::makeIdxMap(
                          acc,
                          alpaka::onAcc::worker::blocksInGrid,
                          alpaka::IdxRange{numTiles}))
                 {
-                    std::size_t const colBase = tile.x() * tileSize;
-                    std::size_t const rowBase = tile.y() * tileSize;
+                    // Vec::x() is the last (contiguous) component. numTiles is
+                    // {columns, rows}, so x is the row tile and y the column tile.
+                    std::size_t const colBase = tile.y() * tileSize;
+                    std::size_t const rowBase = tile.x() * tileSize;
 
                     for (auto local : alpaka::onAcc::makeIdxMap(
                              acc,
                              alpaka::onAcc::worker::threadsInBlock,
                              alpaka::IdxRange{SharedExtent{}}))
                     {
-                        // local.x() is the block column (threadIdx.y), local.y() is the
-                        // block row (threadIdx.x), because CUDA x is the fastest index.
-                        std::size_t const col = local.x();
-                        std::size_t const row = local.y();
+                        // Vec::x() is the last (contiguous) component. The local index
+                        // is {column, row}, so x is the row and y the column.
+                        std::size_t const col = local.y();
+                        std::size_t const row = local.x();
 
                         FloatType sum = FloatType{0};
                         for (std::size_t k0 = 0; k0 < K; k0 += tileSize)
@@ -100,14 +102,17 @@ namespace ppb
             ALPAKA_FN_ACC void operator()(auto const& acc, T_View const A, T_View const B, T_View C) const
             {
                 auto const extentsC = C.getExtents();
-                std::size_t const K = A.getExtents().x();
+                // A is {k, rows}; x() is the last component (rows), y() is k.
+                std::size_t const K = A.getExtents().y();
                 for (auto idx : alpaka::onAcc::makeIdxMap(
                          acc,
                          alpaka::onAcc::worker::threadsInGrid,
                          alpaka::IdxRange{extentsC}))
                 {
-                    auto const col = idx.x();
-                    auto const row = idx.y();
+                    // Vec::x() is the last (contiguous) component. The range is
+                    // {columns, rows}, so x is the row and y the column.
+                    auto const col = idx.y();
+                    auto const row = idx.x();
                     FloatType sum = FloatType{0};
                     for (std::size_t k = 0; k < K; ++k)
                         sum += A[alpaka::Vec{k, row}] * B[alpaka::Vec{col, k}];
@@ -138,28 +143,21 @@ namespace ppb
         const IdxVec extentB(config.n, config.k);
         const IdxVec extentC(config.n, config.m);
 
-        // The shared benchmark stores matrices column-major. Alpaka keeps the last
-        // index dimension contiguous, so the strided dimension is x and the
-        // contiguous dimension is y.
-        const IdxVec pitchA{config.m * sizeof(FloatType), sizeof(FloatType)};
-        const IdxVec pitchB{config.k * sizeof(FloatType), sizeof(FloatType)};
-        const IdxVec pitchC{config.m * sizeof(FloatType), sizeof(FloatType)};
+        // Allocate the device matrices with their native two-dimensional extents.
+        // The implicit pitch makes the last index contiguous, which is the row for
+        // the column-major matrices used by the benchmark.
+        auto devA = alpaka::onHost::alloc<FloatType>(device, extentA);
+        auto devB = alpaka::onHost::alloc<FloatType>(device, extentB);
+        auto devC = alpaka::onHost::alloc<FloatType>(device, extentC);
 
-        auto hostA = alpaka::makeView(alpaka::api::host, a.data(), extentA, pitchA);
-        auto hostB = alpaka::makeView(alpaka::api::host, b.data(), extentB, pitchB);
-
-        auto devAFlat = alpaka::onHost::alloc<FloatType>(device, FlatIdxVec{config.m * config.k});
-        auto devBFlat = alpaka::onHost::alloc<FloatType>(device, FlatIdxVec{config.k * config.n});
-        auto devCFlat = alpaka::onHost::alloc<FloatType>(device, FlatIdxVec{config.m * config.n});
-        auto devA = alpaka::makeView(ALPAKA_TYPEOF(devAFlat)::getApi(), devAFlat.data(), extentA, pitchA);
-        auto devB = alpaka::makeView(ALPAKA_TYPEOF(devBFlat)::getApi(), devBFlat.data(), extentB, pitchB);
-        auto devC = alpaka::makeView(ALPAKA_TYPEOF(devCFlat)::getApi(), devCFlat.data(), extentC, pitchC);
+        auto hostA = alpaka::makeView(alpaka::api::host, a.data(), extentA);
+        auto hostB = alpaka::makeView(alpaka::api::host, b.data(), extentB);
 
         alpaka::onHost::memcpy(queue, devA, hostA);
         alpaka::onHost::memcpy(queue, devB, hostB);
         alpaka::onHost::wait(queue);
 
-        using View = decltype(devA);
+        using View = decltype(devA.getView());
         MatMulKernel<FloatType, View> kernel;
 #if defined(ALPAKA_CMAKE_TARGET_CUDA)
         IdxVec const tileExtent{tileSize, tileSize};
@@ -181,7 +179,7 @@ namespace ppb
         const double elapsed_nanoseconds = static_cast<double>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
 
-        auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extentC, pitchC);
+        auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extentC);
         alpaka::onHost::memcpy(queue, resultView, devC);
         alpaka::onHost::wait(queue);
 
