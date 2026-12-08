@@ -51,11 +51,13 @@ namespace ppb
                 const FloatType tt2m = dt * dt / (FloatType{2} * mass);
                 const FloatType globalForce[3] = {globalForceX, globalForceY, globalForceZ};
 
-                for (auto [i] : alpaka::onAcc::makeIdxMap(
+                // nvcc 12.5 ICEs on a structured binding over makeIdxMap; use a named range variable.
+                for (auto idx : alpaka::onAcc::makeIdxMap(
                          acc,
                          alpaka::onAcc::worker::threadsInGrid,
                          alpaka::IdxRange{IdxVec{numParticles}}))
                 {
+                    auto const i = idx.x();
                     FloatType position[3] = {posX[i], posY[i], posZ[i]};
                     FloatType velocity[3] = {velX[i], velY[i], velZ[i]};
                     FloatType force[3] = {forceX[i], forceY[i], forceZ[i]};
@@ -99,11 +101,12 @@ namespace ppb
                 constexpr FloatType mass = FloatType{1};
                 const FloatType t2m = dt / (FloatType{2} * mass);
 
-                for (auto [i] : alpaka::onAcc::makeIdxMap(
+                for (auto idx : alpaka::onAcc::makeIdxMap(
                          acc,
                          alpaka::onAcc::worker::threadsInGrid,
                          alpaka::IdxRange{IdxVec{numParticles}}))
                 {
+                    auto const i = idx.x();
                     FloatType velocity[3] = {velX[i], velY[i], velZ[i]};
                     const FloatType force[3] = {forceX[i], forceY[i], forceZ[i]};
                     const FloatType oldForce[3] = {oldForceX[i], oldForceY[i], oldForceZ[i]};
@@ -135,11 +138,12 @@ namespace ppb
                 constexpr FloatType sigmaSquared = sigma * sigma;
                 const FloatType epsilon24 = alpaka::math::sqrt(epsilonSrc * epsilonSrc) * FloatType{24};
 
-                for (auto [i] : alpaka::onAcc::makeIdxMap(
+                for (auto idx : alpaka::onAcc::makeIdxMap(
                          acc,
                          alpaka::onAcc::worker::threadsInGrid,
                          alpaka::IdxRange{IdxVec{numParticles}}))
                 {
+                    auto const i = idx.x();
                     FloatType accumulator[3] = {FloatType{0}, FloatType{0}, FloatType{0}};
                     for (std::size_t j = 0; j < numParticles; ++j)
                     {

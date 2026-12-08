@@ -13,6 +13,7 @@
 
 #include <alpaka/alpaka.hpp>
 
+#include <cstdint>
 #include <utility>
 
 namespace ppb::alpaka3

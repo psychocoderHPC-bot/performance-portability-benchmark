@@ -56,13 +56,18 @@ to be migrated to GPUs.
 
 ## Paradigms
 
-CUDA · HIP · SYCL (AdaptiveCpp / DPC++) · Kokkos · RAJA · Alpaka · OpenMP (target offload) ·
+CUDA · HIP · SYCL (AdaptiveCpp / DPC++) · Kokkos · RAJA · Alpaka (v2/v3) · OpenMP (target offload) ·
 OpenACC · Stdpar (ISO C++ parallel algorithms) · OpenCL · Boost.Compute · Vulkan (Kompute) ·
 Slang-Vulkan · Slang-CUDA
 
 Vector addition additionally has a Metal implementation for macOS, which is outside the study's
 six-platform matrix. Not every paradigm is available on every platform — that is precisely what the
 study measures.
+
+Alpaka has two implementations: the existing v2 backend and an opt-in v3 backend
+(`PPB_ENABLE_Alpaka3`) built against Alpaka's `dev_v3.x` API. Both can be enabled in one build.
+The v3 backend currently targets the host CPU and CUDA; see
+[`cmake/alpaka3.cmake`](cmake/alpaka3.cmake).
 
 ## Requirements
 
@@ -186,6 +191,7 @@ use a preset, which does it for you).
 | `PPB_ENABLE_Kokkos` | `OFF` | LLVM, NVHPC, amdclang, icpx                                                     |
 | `PPB_ENABLE_Raja` | `OFF` | LLVM, NVHPC, amdclang, icpx                                                     |
 | `PPB_ENABLE_Alpaka` | `OFF` | LLVM, NVHPC, amdclang, icpx                                                     |
+| `PPB_ENABLE_Alpaka3` | `OFF` | Alpaka v3 (`dev_v3.x`); host CPU and CUDA, built alongside Alpaka v2             |
 | `PPB_ENABLE_AdaptiveCpp` | `OFF` | SYCL. Uses AdaptiveCpp, except with `icpx`, which compiles the sources natively |
 | `PPB_ENABLE_OpenMP` | `OFF` | OpenMP target offload; LLVM or `icpx`                                           |
 | `PPB_ENABLE_OpenACC` | `OFF` | **NVHPC only** — configuring with any other compiler is a hard error            |

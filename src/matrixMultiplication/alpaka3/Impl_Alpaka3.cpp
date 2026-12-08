@@ -25,13 +25,15 @@ namespace ppb
                 std::size_t N,
                 std::size_t K) const
             {
-                for (auto [idx] : alpaka::onAcc::makeIdxMap(
+                // nvcc 12.5 ICEs on a structured binding over makeIdxMap; use a named range variable.
+                for (auto idx : alpaka::onAcc::makeIdxMap(
                          acc,
                          alpaka::onAcc::worker::threadsInGrid,
                          alpaka::IdxRange{IdxVec{M * N}}))
                 {
-                    const std::size_t row = idx % M;
-                    const std::size_t col = idx / M;
+                    const std::size_t flat = idx.x();
+                    const std::size_t row = flat % M;
+                    const std::size_t col = flat / M;
 
                     if (row < M && col < N)
                     {

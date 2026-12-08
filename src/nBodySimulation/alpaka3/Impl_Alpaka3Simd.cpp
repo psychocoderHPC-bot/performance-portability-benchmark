@@ -30,11 +30,13 @@ namespace ppb
                 constexpr FloatType epsilonSrc = FloatType{1};
                 const FloatType epsilon24 = alpaka::math::sqrt(epsilonSrc * epsilonSrc) * FloatType{24};
 
-                for (auto [i] : alpaka::onAcc::makeIdxMap(
+                // nvcc 12.5 ICEs on a structured binding over makeIdxMap; use a named range variable.
+                for (auto idx : alpaka::onAcc::makeIdxMap(
                          acc,
                          alpaka::onAcc::worker::threadsInGrid,
                          alpaka::IdxRange{IdxVec{numParticles}}))
                 {
+                    auto const i = idx.x();
                     const FloatType xi = posX[i];
                     const FloatType yi = posY[i];
                     const FloatType zi = posZ[i];

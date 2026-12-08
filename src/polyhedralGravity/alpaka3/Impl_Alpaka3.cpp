@@ -53,11 +53,13 @@ namespace
             alpaka::concepts::IMdSpan auto normals,
             const Idx num_faces) const
         {
-            for (auto [i] : alpaka::onAcc::makeIdxMap(
+            // nvcc 12.5 ICEs on a structured binding over makeIdxMap; use a named range variable.
+            for (auto idx : alpaka::onAcc::makeIdxMap(
                      acc,
                      alpaka::onAcc::worker::threadsInGrid,
                      alpaka::IdxRange{IdxVec{num_faces}}))
             {
+                auto const i = idx.x();
                 const Array3Triplet face = {
                     vertices[faces[i][0]],
                     vertices[faces[i][1]],
@@ -85,11 +87,12 @@ namespace
             const FloatType p2,
             const FloatType p3) const
         {
-            for (auto [i] : alpaka::onAcc::makeIdxMap(
+            for (auto idx : alpaka::onAcc::makeIdxMap(
                      acc,
                      alpaka::onAcc::worker::threadsInGrid,
                      alpaka::IdxRange{IdxVec{num_faces}}))
             {
+                auto const i = idx.x();
                 const Array3 point{p1, p2, p3};
 
                 const Array3Triplet face = {

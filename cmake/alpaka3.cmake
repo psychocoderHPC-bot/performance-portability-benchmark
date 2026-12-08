@@ -47,6 +47,16 @@ if ("CUDA" IN_LIST PPB_ALPAKA3_LANGUAGES)
     target_compile_options(alpaka3 INTERFACE
         $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda;--expt-relaxed-constexpr>
     )
+    # The Alpaka3 libraries are compiled with nvcc, so every consumer needs the
+    # CUDA runtime at link time.  This matters for host-only targets, such as the
+    # polyhedral test, that link an Alpaka3 static library but are not compiled
+    # as CUDA themselves.
+    if (TARGET CUDA::cudart)
+        target_link_libraries(alpaka3 INTERFACE CUDA::cudart)
+    else ()
+        find_package(CUDAToolkit REQUIRED COMPONENTS cudart)
+        target_link_libraries(alpaka3 INTERFACE CUDA::cudart)
+    endif ()
 endif ()
 
 # Alpaka v3 expects every target that includes its headers to be finalized.
