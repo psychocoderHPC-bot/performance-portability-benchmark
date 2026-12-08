@@ -13,18 +13,27 @@
 
 namespace ppb
 {
-    /** SIMD element-wise addition used by onHost::transform. */
-    constexpr auto vAdd = [](alpaka::concepts::Simd auto const& a, alpaka::concepts::Simd auto const& b)
-    {
-        return a + b;
-    };
-
     /** Alpaka v3 vector addition.
      *
      * The host vectors are wrapped in zero-copy views, the inputs are copied to the device and the
      * addition runs through alpaka's onHost::transform algorithm. Only the kernel launch and its
      * completion are timed; the surrounding copies are excluded.
      */
+    /** SIMD element-wise addition used by onHost::transform.
+     *
+     * nvcc 12.5 cannot use a generic __host__ __device__ lambda as a kernel argument,
+     * so the equivalent named functor is used instead.
+     */
+    struct VAdd
+    {
+        constexpr auto operator()(
+            alpaka::concepts::Simd auto const& a,
+            alpaka::concepts::Simd auto const& b) const
+        {
+            return a + b;
+        }
+    };
+
     template<typename FloatType>
     struct Alpaka3Impl
     {
@@ -58,7 +67,7 @@ namespace ppb
             alpaka::onHost::wait(queue);
 
             const auto start = std::chrono::high_resolution_clock::now();
-            alpaka::onHost::transform(queue, alpaka3::computeExec, devC, vAdd, devA, devB);
+            alpaka::onHost::transform(queue, alpaka3::computeExec, devC, VAdd{}, devA, devB);
             alpaka::onHost::wait(queue);
             const auto end = std::chrono::high_resolution_clock::now();
             const double elapsed_nanoseconds = static_cast<double>(
