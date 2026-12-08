@@ -24,23 +24,29 @@ namespace ppb
                 alpaka3::computeExec};
         }
 
-        template<typename FloatType>
+        template<typename T_View>
+        struct ParticleViews
+        {
+            T_View posX;
+            T_View posY;
+            T_View posZ;
+            T_View velX;
+            T_View velY;
+            T_View velZ;
+            T_View forceX;
+            T_View forceY;
+            T_View forceZ;
+            T_View oldForceX;
+            T_View oldForceY;
+            T_View oldForceZ;
+        };
+
+        template<typename FloatType, typename T_View>
         struct PositionResetKernel
         {
             ALPAKA_FN_ACC void operator()(
                 auto const& acc,
-                alpaka::concepts::IMdSpan auto posX,
-                alpaka::concepts::IMdSpan auto posY,
-                alpaka::concepts::IMdSpan auto posZ,
-                alpaka::concepts::IMdSpan auto velX,
-                alpaka::concepts::IMdSpan auto velY,
-                alpaka::concepts::IMdSpan auto velZ,
-                alpaka::concepts::IMdSpan auto forceX,
-                alpaka::concepts::IMdSpan auto forceY,
-                alpaka::concepts::IMdSpan auto forceZ,
-                alpaka::concepts::IMdSpan auto oldForceX,
-                alpaka::concepts::IMdSpan auto oldForceY,
-                alpaka::concepts::IMdSpan auto oldForceZ,
+                ParticleViews<T_View> p,
                 std::size_t numParticles,
                 FloatType dt,
                 FloatType globalForceX,
@@ -49,87 +55,62 @@ namespace ppb
             {
                 constexpr FloatType mass = FloatType{1};
                 const FloatType tt2m = dt * dt / (FloatType{2} * mass);
-                const FloatType globalForce[3] = {globalForceX, globalForceY, globalForceZ};
 
-                // nvcc 12.5 ICEs on a structured binding over makeIdxMap; use a named range variable.
-                for (auto idx : alpaka::onAcc::makeIdxMap(
+                for (auto range : alpaka::onAcc::makeIdxMap(
                          acc,
-                         alpaka::onAcc::worker::threadsInGrid,
-                         alpaka::IdxRange{IdxVec{numParticles}}))
+                         alpaka::onAcc::worker::linearThreadsInGrid,
+                         alpaka::IdxRange{numParticles}))
                 {
-                    auto const i = idx.x();
-                    FloatType position[3] = {posX[i], posY[i], posZ[i]};
-                    FloatType velocity[3] = {velX[i], velY[i], velZ[i]};
-                    FloatType force[3] = {forceX[i], forceY[i], forceZ[i]};
-                    FloatType oldForce[3];
-                    for (int d = 0; d < 3; ++d)
-                    {
-                        oldForce[d] = force[d];
-                        force[d] = globalForce[d];
-                        position[d] += velocity[d] * dt + oldForce[d] * tt2m;
-                    }
-                    posX[i] = position[0];
-                    posY[i] = position[1];
-                    posZ[i] = position[2];
-                    forceX[i] = force[0];
-                    forceY[i] = force[1];
-                    forceZ[i] = force[2];
-                    oldForceX[i] = oldForce[0];
-                    oldForceY[i] = oldForce[1];
-                    oldForceZ[i] = oldForce[2];
+                    static_assert(alpaka::concepts::Dim<ALPAKA_TYPEOF(range), 1u>);
+                    auto const i = range.x();
+                    FloatType const fX = p.forceX[i];
+                    FloatType const fY = p.forceY[i];
+                    FloatType const fZ = p.forceZ[i];
+                    p.oldForceX[i] = fX;
+                    p.oldForceY[i] = fY;
+                    p.oldForceZ[i] = fZ;
+                    p.forceX[i] = globalForceX;
+                    p.forceY[i] = globalForceY;
+                    p.forceZ[i] = globalForceZ;
+                    p.posX[i] += p.velX[i] * dt + fX * tt2m;
+                    p.posY[i] += p.velY[i] * dt + fY * tt2m;
+                    p.posZ[i] += p.velZ[i] * dt + fZ * tt2m;
                 }
             }
         };
 
-        template<typename FloatType>
+        template<typename FloatType, typename T_View>
         struct VelocityKernel
         {
             ALPAKA_FN_ACC void operator()(
                 auto const& acc,
-                alpaka::concepts::IMdSpan auto velX,
-                alpaka::concepts::IMdSpan auto velY,
-                alpaka::concepts::IMdSpan auto velZ,
-                alpaka::concepts::IMdSpan auto forceX,
-                alpaka::concepts::IMdSpan auto forceY,
-                alpaka::concepts::IMdSpan auto forceZ,
-                alpaka::concepts::IMdSpan auto oldForceX,
-                alpaka::concepts::IMdSpan auto oldForceY,
-                alpaka::concepts::IMdSpan auto oldForceZ,
+                ParticleViews<T_View> p,
                 std::size_t numParticles,
                 FloatType dt) const
             {
                 constexpr FloatType mass = FloatType{1};
                 const FloatType t2m = dt / (FloatType{2} * mass);
 
-                for (auto idx : alpaka::onAcc::makeIdxMap(
+                for (auto range : alpaka::onAcc::makeIdxMap(
                          acc,
-                         alpaka::onAcc::worker::threadsInGrid,
-                         alpaka::IdxRange{IdxVec{numParticles}}))
+                         alpaka::onAcc::worker::linearThreadsInGrid,
+                         alpaka::IdxRange{numParticles}))
                 {
-                    auto const i = idx.x();
-                    FloatType velocity[3] = {velX[i], velY[i], velZ[i]};
-                    const FloatType force[3] = {forceX[i], forceY[i], forceZ[i]};
-                    const FloatType oldForce[3] = {oldForceX[i], oldForceY[i], oldForceZ[i]};
-                    for (int d = 0; d < 3; ++d)
-                        velocity[d] += (force[d] + oldForce[d]) * t2m;
-                    velX[i] = velocity[0];
-                    velY[i] = velocity[1];
-                    velZ[i] = velocity[2];
+                    static_assert(alpaka::concepts::Dim<ALPAKA_TYPEOF(range), 1u>);
+                    auto const i = range.x();
+                    p.velX[i] += (p.forceX[i] + p.oldForceX[i]) * t2m;
+                    p.velY[i] += (p.forceY[i] + p.oldForceY[i]) * t2m;
+                    p.velZ[i] += (p.forceZ[i] + p.oldForceZ[i]) * t2m;
                 }
             }
         };
 
-        template<typename FloatType>
+        template<typename FloatType, typename T_View>
         struct NativeForceKernel
         {
             ALPAKA_FN_ACC void operator()(
                 auto const& acc,
-                alpaka::concepts::IMdSpan auto posX,
-                alpaka::concepts::IMdSpan auto posY,
-                alpaka::concepts::IMdSpan auto posZ,
-                alpaka::concepts::IMdSpan auto forceX,
-                alpaka::concepts::IMdSpan auto forceY,
-                alpaka::concepts::IMdSpan auto forceZ,
+                ParticleViews<T_View> p,
                 std::size_t numParticles) const
             {
                 constexpr FloatType sigmaSrc = FloatType{1};
@@ -138,22 +119,25 @@ namespace ppb
                 constexpr FloatType sigmaSquared = sigma * sigma;
                 const FloatType epsilon24 = alpaka::math::sqrt(epsilonSrc * epsilonSrc) * FloatType{24};
 
-                for (auto idx : alpaka::onAcc::makeIdxMap(
+                for (auto range : alpaka::onAcc::makeIdxMap(
                          acc,
-                         alpaka::onAcc::worker::threadsInGrid,
-                         alpaka::IdxRange{IdxVec{numParticles}}))
+                         alpaka::onAcc::worker::linearThreadsInGrid,
+                         alpaka::IdxRange{numParticles}))
                 {
-                    auto const i = idx.x();
-                    FloatType accumulator[3] = {FloatType{0}, FloatType{0}, FloatType{0}};
+                    static_assert(alpaka::concepts::Dim<ALPAKA_TYPEOF(range), 1u>);
+                    auto const i = range.x();
+                    FloatType accX = FloatType{0};
+                    FloatType accY = FloatType{0};
+                    FloatType accZ = FloatType{0};
                     for (std::size_t j = 0; j < numParticles; ++j)
                     {
                         if (i == j)
                             continue;
 
-                        FloatType dr[3] = {posX[i] - posX[j], posY[i] - posY[j], posZ[i] - posZ[j]};
-                        FloatType dr2 = FloatType{0};
-                        for (int d = 0; d < 3; ++d)
-                            dr2 += dr[d] * dr[d];
+                        FloatType const drX = p.posX[i] - p.posX[j];
+                        FloatType const drY = p.posY[i] - p.posY[j];
+                        FloatType const drZ = p.posZ[i] - p.posZ[j];
+                        FloatType const dr2 = drX * drX + drY * drY + drZ * drZ;
 
                         const FloatType invdr2 = FloatType{1} / dr2;
                         FloatType lj6 = sigmaSquared * invdr2;
@@ -162,13 +146,14 @@ namespace ppb
                         const FloatType lj12m6 = lj12 - lj6;
                         const FloatType fac = epsilon24 * (lj12 + lj12m6) * invdr2;
 
-                        for (int d = 0; d < 3; ++d)
-                            accumulator[d] += dr[d] * fac;
+                        accX += drX * fac;
+                        accY += drY * fac;
+                        accZ += drZ * fac;
                     }
 
-                    forceX[i] += accumulator[0];
-                    forceY[i] += accumulator[1];
-                    forceZ[i] += accumulator[2];
+                    p.forceX[i] += accX;
+                    p.forceY[i] += accY;
+                    p.forceZ[i] += accZ;
                 }
             }
         };
@@ -305,22 +290,25 @@ namespace ppb
         const std::size_t n = _particles->size;
         const auto dt = static_cast<FloatType>(_config.deltaT);
 
-        PositionResetKernel<FloatType> kernel;
+        using View = decltype(_particles->posX.getView());
+        auto views = ParticleViews<View>{
+            _particles->posX.getView(),
+            _particles->posY.getView(),
+            _particles->posZ.getView(),
+            _particles->velX.getView(),
+            _particles->velY.getView(),
+            _particles->velZ.getView(),
+            _particles->forceX.getView(),
+            _particles->forceY.getView(),
+            _particles->forceZ.getView(),
+            _particles->oldForceX.getView(),
+            _particles->oldForceY.getView(),
+            _particles->oldForceZ.getView()};
+        PositionResetKernel<FloatType, View> kernel;
         auto frameSpec = makeFrameSpec<FloatType>(n, _queue);
         auto task = alpaka::KernelBundle{
             kernel,
-            _particles->posX,
-            _particles->posY,
-            _particles->posZ,
-            _particles->velX,
-            _particles->velY,
-            _particles->velZ,
-            _particles->forceX,
-            _particles->forceY,
-            _particles->forceZ,
-            _particles->oldForceX,
-            _particles->oldForceY,
-            _particles->oldForceZ,
+            views,
             n,
             dt,
             static_cast<FloatType>(_config.globalForce[0]),
@@ -342,19 +330,25 @@ namespace ppb
         const std::size_t n = _particles->size;
         const auto dt = static_cast<FloatType>(_config.deltaT);
 
-        VelocityKernel<FloatType> kernel;
+        using View = decltype(_particles->velX.getView());
+        auto views = ParticleViews<View>{
+            _particles->posX.getView(),
+            _particles->posY.getView(),
+            _particles->posZ.getView(),
+            _particles->velX.getView(),
+            _particles->velY.getView(),
+            _particles->velZ.getView(),
+            _particles->forceX.getView(),
+            _particles->forceY.getView(),
+            _particles->forceZ.getView(),
+            _particles->oldForceX.getView(),
+            _particles->oldForceY.getView(),
+            _particles->oldForceZ.getView()};
+        VelocityKernel<FloatType, View> kernel;
         auto frameSpec = makeFrameSpec<FloatType>(n, _queue);
         auto task = alpaka::KernelBundle{
             kernel,
-            _particles->velX,
-            _particles->velY,
-            _particles->velZ,
-            _particles->forceX,
-            _particles->forceY,
-            _particles->forceZ,
-            _particles->oldForceX,
-            _particles->oldForceY,
-            _particles->oldForceZ,
+            views,
             n,
             dt};
 
@@ -372,16 +366,25 @@ namespace ppb
         PPB_MARKER_GPU_SCOPE(_forcesTag);
         const std::size_t n = _particles->size;
 
-        NativeForceKernel<FloatType> kernel;
+        using View = decltype(_particles->posX.getView());
+        auto views = ParticleViews<View>{
+            _particles->posX.getView(),
+            _particles->posY.getView(),
+            _particles->posZ.getView(),
+            _particles->velX.getView(),
+            _particles->velY.getView(),
+            _particles->velZ.getView(),
+            _particles->forceX.getView(),
+            _particles->forceY.getView(),
+            _particles->forceZ.getView(),
+            _particles->oldForceX.getView(),
+            _particles->oldForceY.getView(),
+            _particles->oldForceZ.getView()};
+        NativeForceKernel<FloatType, View> kernel;
         auto frameSpec = makeFrameSpec<FloatType>(n, _queue);
         auto task = alpaka::KernelBundle{
             kernel,
-            _particles->posX,
-            _particles->posY,
-            _particles->posZ,
-            _particles->forceX,
-            _particles->forceY,
-            _particles->forceZ,
+            views,
             n};
 
         const auto start = std::chrono::high_resolution_clock::now();
