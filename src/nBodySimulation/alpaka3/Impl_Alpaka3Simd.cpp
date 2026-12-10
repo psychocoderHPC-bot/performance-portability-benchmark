@@ -17,19 +17,16 @@ namespace ppb
         template<typename FloatType>
         inline auto makeFrameSpec(std::size_t n, alpaka3::Device& device)
         {
-            // HACCmk frame heuristic: at least eight frames per multiprocessor, a
-            // power-of-two chunk size, and at least one warp per frame.
+            // One warp reduces all j contributions for one particle. Four warps
+            // share a block so the frame stays a multiple of the warp size.
+            constexpr uint32_t warpsPerBlock = 4u;
             auto devProps = device.getDeviceProperties();
-            uint32_t suggestedNumFrames = devProps.multiProcessorCount * 8u;
-            int numeFrames = std::min(static_cast<int>(n), static_cast<int>(suggestedNumFrames));
-            int const numParticles = static_cast<int>(n);
-            uint32_t possibleChunkSize
-                = std::bit_floor(static_cast<uint32_t>(alpaka::divExZero(numParticles, numeFrames)));
-            uint32_t numElementsPerThread = alpaka::getNumElemPerThread<FloatType>(device);
-            uint32_t frameExtent = alpaka::divExZero(possibleChunkSize, numElementsPerThread);
-            frameExtent = std::bit_floor(frameExtent);
-            frameExtent = frameExtent < devProps.warpSize ? devProps.warpSize : frameExtent;
-            return alpaka::onHost::FrameSpec{numeFrames, static_cast<int>(frameExtent), alpaka3::computeExec};
+            uint32_t const frameExtent = warpsPerBlock * devProps.warpSize;
+            uint32_t const numeFrames = static_cast<uint32_t>(alpaka::divCeil(n, static_cast<std::size_t>(warpsPerBlock)));
+            return alpaka::onHost::FrameSpec{
+                IdxVec{static_cast<std::size_t>(numeFrames)},
+                IdxVec{static_cast<std::size_t>(frameExtent)},
+                alpaka3::computeExec};
         }
 
         template<typename FloatType>
@@ -51,9 +48,10 @@ namespace ppb
                 const FloatType epsilon24 = alpaka::math::sqrt(epsilonSrc * epsilonSrc) * FloatType{24};
 
                 // nvcc 12.5 ICEs on a structured binding over makeIdxMap; use a named range variable.
+                // One warp handles one particle i; all lanes of the warp share i.
                 for (auto idx : alpaka::onAcc::makeIdxMap(
                          acc,
-                         alpaka::onAcc::worker::threadsInGrid,
+                         alpaka::onAcc::worker::linearWarpsInGrid,
                          alpaka::IdxRange{IdxVec{numParticles}}))
                 {
                     auto const i = idx.x();
@@ -62,7 +60,7 @@ namespace ppb
                     const FloatType zi = posZ[i];
 
                     Force3<FloatType> move{FloatType{0}, FloatType{0}, FloatType{0}};
-                    auto simdGrid = alpaka::onAcc::SimdAlgo{alpaka::onAcc::worker::allThreads};
+                    auto simdGrid = alpaka::onAcc::SimdAlgo{alpaka::onAcc::worker::linearThreadsInWarp};
 
                     move = simdGrid.transformReduce(
                         acc,
@@ -104,9 +102,22 @@ namespace ppb
                         posZ,
                         mass);
 
-                    forceX[i] += move.x;
-                    forceY[i] += move.y;
-                    forceZ[i] += move.z;
+                    // transformReduce returns one partial per lane; combine the
+                    // warp with a shflDown tree. Only lane zero updates the particle.
+                    uint32_t const lane = alpaka::onAcc::warp::getLaneIdx(acc);
+                    uint32_t const warpSize = alpaka::onAcc::warp::getSize(acc);
+                    for(uint32_t offset = warpSize / 2u; offset > 0u; offset >>= 1u)
+                    {
+                        move.x += alpaka::onAcc::warp::shflDown(acc, move.x, offset);
+                        move.y += alpaka::onAcc::warp::shflDown(acc, move.y, offset);
+                        move.z += alpaka::onAcc::warp::shflDown(acc, move.z, offset);
+                    }
+                    if(lane == 0u)
+                    {
+                        forceX[i] += move.x;
+                        forceY[i] += move.y;
+                        forceZ[i] += move.z;
+                    }
                 }
             }
         };
