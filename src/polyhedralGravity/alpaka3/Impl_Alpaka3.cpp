@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -20,10 +21,10 @@ namespace
     template<typename T>
     using DeviceBuffer = decltype(alpaka::onHost::alloc<T>(
         std::declval<ppb::alpaka3::Device const&>(),
-        std::declval<IdxVec const&>()));
+        std::declval<Idx>()));
 
     template<typename T>
-    using HostBuffer = decltype(alpaka::onHost::allocHost<T>(std::declval<IdxVec const&>()));
+    using HostBuffer = decltype(alpaka::onHost::allocHost<T>(std::declval<Idx>()));
 
     using VertexMirror = decltype(ppb::alpaka3::getMirror(
         std::declval<std::vector<Array3> const&>(),
@@ -31,11 +32,6 @@ namespace
     using FaceMirror = decltype(ppb::alpaka3::getMirror(
         std::declval<std::vector<IndexArray3> const&>(),
         std::declval<ppb::alpaka3::Queue const&>()));
-
-    inline IdxVec extentOf(const Idx n)
-    {
-        return IdxVec{n};
-    }
 
     /** Euclidean norm using the Alpaka device math implementation. */
     ALPAKA_FN_ACC inline FloatType euclideanNormAlpaka(const Array3& a)
@@ -291,7 +287,7 @@ namespace
                     acc,
                     onAcc::worker::linearThreadsInGrid,
                     IdxRange{numFaces}))
-                local += eval(idx.x());
+                local = std::plus{}(local, eval(idx.x()));
 
             auto shared = onAcc::declareSharedMdArray<GravityModelResult, uniqueId()>(
                 acc,
@@ -303,7 +299,9 @@ namespace
             {
                 if(threadIdx < offset)
                     shared[Vec<uint32_t, 1u>{static_cast<uint32_t>(threadIdx)}]
-                        += shared[Vec<uint32_t, 1u>{static_cast<uint32_t>(threadIdx) + offset}];
+                        = std::plus{}(
+                            shared[Vec<uint32_t, 1u>{static_cast<uint32_t>(threadIdx)}],
+                            shared[Vec<uint32_t, 1u>{static_cast<uint32_t>(threadIdx) + offset}]);
                 onAcc::syncBlockThreads(acc);
             }
 
@@ -325,10 +323,10 @@ namespace
             , _queue(ppb::alpaka3::makeQueue(_device))
             , _verticesM(ppb::alpaka3::getMirror(Vertices, _queue))
             , _facesM(ppb::alpaka3::getMirror(Faces, _queue))
-            , _faceIndices_d(alpaka::onHost::alloc<Idx>(_device, extentOf(Faces.size())))
-            , _normals_d(alpaka::onHost::alloc<Array3>(_device, extentOf(Faces.size())))
-            , _partials_d(alpaka::onHost::alloc<GravityModelResult>(_device, extentOf(evaluationBlockCount)))
-            , _partials_h(alpaka::onHost::allocHost<GravityModelResult>(extentOf(evaluationBlockCount)))
+            , _faceIndices_d(alpaka::onHost::alloc<Idx>(_device, static_cast<Idx>(Faces.size())))
+            , _normals_d(alpaka::onHost::alloc<Array3>(_device, static_cast<Idx>(Faces.size())))
+            , _partials_d(alpaka::onHost::alloc<GravityModelResult>(_device, static_cast<Idx>(evaluationBlockCount)))
+            , _partials_h(alpaka::onHost::allocHost<GravityModelResult>(static_cast<Idx>(evaluationBlockCount)))
         {
         }
 
