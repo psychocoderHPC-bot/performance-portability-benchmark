@@ -38,6 +38,19 @@ namespace
         return IdxVec{n};
     }
 
+    /** Euclidean norm using the Alpaka device math implementation. */
+    ALPAKA_FN_ACC inline FloatType euclideanNormAlpaka(const Array3& a)
+    {
+        return alpaka::math::sqrt(dot(a, a));
+    }
+
+    /** Face normal using the Alpaka device math implementation. */
+    ALPAKA_FN_ACC inline Array3 normalAlpaka(const Array3& first, const Array3& second)
+    {
+        const Array3 crossProduct = cross(first, second);
+        return crossProduct / euclideanNormAlpaka(crossProduct);
+    }
+
     /**
      * Precomputes the plane unit normals, the only per-face geometry that is cached
      * rather than recomputed for every evaluation point.
@@ -55,7 +68,7 @@ namespace
                 vertices[faces[i][1]],
                 vertices[faces[i][2]]};
 
-            return normal(face[1] - face[0], face[2] - face[1]);
+            return normalAlpaka(face[1] - face[0], face[2] - face[1]);
         }
     };
 
@@ -90,12 +103,12 @@ namespace
             //region 1-04 to 1-07 Step: Compute sigma_p, h_p and P' from the projection of the face onto N_p
             const FloatType planeProjection = dot(planeUnitNormal, face[0]);
             const FloatType planeNormalOrientation = sgn(planeProjection);
-            const FloatType planeDistance = std::abs(planeProjection);
+            const FloatType planeDistance = alpaka::math::abs(planeProjection);
             const Array3 orthogonalProjectionPointOnPlane = planeUnitNormal * planeProjection;
             //endregion
 
             //region 1-08 to 1-12 Step: Compute sigma_pq, h_pq, l1, l2, s1, s2 and the norms of P' - v_q without forming P''
-            const Array3 vertexNorms = {euclideanNorm(face[0]), euclideanNorm(face[1]), euclideanNorm(face[2])};
+            const Array3 vertexNorms = {euclideanNormAlpaka(face[0]), euclideanNormAlpaka(face[1]), euclideanNormAlpaka(face[2])};
             Array3Triplet segmentUnitNormals{};
             Array3 segmentNormalOrientations{};
             Array3 segmentDistances{};
@@ -104,28 +117,28 @@ namespace
             for (unsigned int index = 0; index < 3; ++index)
             {
                 const Array3 relativeProjectionPoint = orthogonalProjectionPointOnPlane - face[index];
-                projectionPointVertexNorms[index] = euclideanNorm(relativeProjectionPoint);
+                projectionPointVertexNorms[index] = euclideanNormAlpaka(relativeProjectionPoint);
 
                 // n_pq is normalized by |G_pq|, which is |G_pq x N_p| since N_p is a unit vector perpendicular to G_pq
                 const FloatType squaredSegmentNorm = dot(segmentVectors[index], segmentVectors[index]);
-                const FloatType inverseSegmentNorm = 1 / std::sqrt(squaredSegmentNorm);
+                const FloatType inverseSegmentNorm = 1 / alpaka::math::sqrt(squaredSegmentNorm);
                 const FloatType segmentNorm = squaredSegmentNorm * inverseSegmentNorm;
                 segmentUnitNormals[index] = cross(segmentVectors[index], planeUnitNormal) * inverseSegmentNorm;
 
                 const FloatType normalProjection = dot(segmentUnitNormals[index], relativeProjectionPoint);
                 segmentNormalOrientations[index] = -sgn(normalProjection);
-                segmentDistances[index] = std::abs(normalProjection);
+                segmentDistances[index] = alpaka::math::abs(normalProjection);
 
                 const FloatType alongSegment = dot(relativeProjectionPoint, segmentVectors[index]) * inverseSegmentNorm;
                 Distance &distance = distances[index];
                 distance.l1 = vertexNorms[index];
                 distance.l2 = vertexNorms[(index + 1) % 3];
-                distance.s1 = std::abs(alongSegment);
-                distance.s2 = std::abs(alongSegment - segmentNorm);
+                distance.s1 = alpaka::math::abs(alongSegment);
+                distance.s2 = alpaka::math::abs(alongSegment - segmentNorm);
 
                 // The 1., 2. and 3. Option of Tsoulis (2021) all amount to s1 = -u and s2 = |G_pq| - u
-                if (std::abs(distance.s1 - distance.l1) >= EPSILON_ZERO
-                    || std::abs(distance.s2 - distance.l2) >= EPSILON_ZERO)
+                if (alpaka::math::abs(distance.s1 - distance.l1) >= EPSILON_ZERO
+                    || alpaka::math::abs(distance.s2 - distance.l2) >= EPSILON_ZERO)
                 {
                     distance.s1 = -alongSegment;
                     distance.s2 = segmentNorm - alongSegment;
@@ -137,7 +150,7 @@ namespace
                     distance.l1 = -distance.l1;
                     distance.l2 = -distance.l2;
                 }
-                else if (std::abs(distance.s2 - distance.s1) < EPSILON_ZERO)
+                else if (alpaka::math::abs(distance.s2 - distance.s1) < EPSILON_ZERO)
                 {
                     distance.s1 = -distance.s1;
                     distance.l1 = -distance.l1;
@@ -155,9 +168,9 @@ namespace
 
                 const bool logarithmVanishes
                     = (segmentNormalOrientations[index] == 0 && (r1Norm < EPSILON_ZERO || r2Norm < EPSILON_ZERO))
-                      || (std::abs(distance.s1 + distance.s2) < EPSILON_ZERO
-                          && std::abs(distance.l1 + distance.l2) < EPSILON_ZERO);
-                const FloatType logarithm = std::log((distance.s2 + distance.l2) / (distance.s1 + distance.l1));
+                      || (alpaka::math::abs(distance.s1 + distance.s2) < EPSILON_ZERO
+                          && alpaka::math::abs(distance.l1 + distance.l2) < EPSILON_ZERO);
+                const FloatType logarithm = alpaka::math::log((distance.s2 + distance.l2) / (distance.s1 + distance.l1));
                 transcendentalExpressions[index].ln = logarithmVanishes ? 0 : logarithm;
 
                 // atan(x) - atan(y) = atan((x - y) / (1 + xy)), which misses a whole PI (with the sign of x) if 1 + xy < 0
@@ -166,7 +179,7 @@ namespace
                 const FloatType lower = (planeDistance * distance.s1) / (segmentDistances[index] * distance.l1);
                 const FloatType denominator = 1 + upper * lower;
                 const FloatType branchOffset = denominator < 0 ? (upper < 0 ? -PI : PI) : 0;
-                const FloatType arcTangent = std::atan((upper - lower) / denominator) + branchOffset;
+                const FloatType arcTangent = alpaka::math::atan((upper - lower) / denominator) + branchOffset;
                 transcendentalExpressions[index].an = arcTangentVanishes ? 0 : arcTangent;
             }
             //endregion
@@ -200,7 +213,7 @@ namespace
                 const Array3 &g2 = vertexIsSegmentEnd ? segmentVectors[(vertexSegment + 1) % 3]
                                                       : segmentVectors[vertexSegment];
                 const FloatType gdot = -dot(g1, g2);
-                vertexAngle = gdot == 0 ? PI_2 : std::acos(gdot / (euclideanNorm(g1) * euclideanNorm(g2)));
+                vertexAngle = gdot == 0 ? PI_2 : alpaka::math::acos(gdot / (euclideanNormAlpaka(g1) * euclideanNormAlpaka(g2)));
             }
             const FloatType singularityFactor = allInside ? -PI2 : anyOnLine ? -PI : -vertexAngle;
             const Singularity singularities{
