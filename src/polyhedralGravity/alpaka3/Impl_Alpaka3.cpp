@@ -67,6 +67,25 @@ namespace
         }
     };
 
+    /** Compute one plane normal per face without an index buffer. */
+    template<typename T_VertexView, typename T_FaceView>
+    struct NormalKernel
+    {
+        T_VertexView vertices;
+        T_FaceView faces;
+
+        ALPAKA_FN_ACC void operator()(auto const& acc, auto normals, Idx numFaces) const
+        {
+            using namespace alpaka;
+            InitFunctor<T_VertexView, T_FaceView> init{vertices, faces};
+            for(auto idx : onAcc::makeIdxMap(
+                    acc,
+                    onAcc::worker::linearThreadsInGrid,
+                    IdxRange{numFaces}))
+                normals[idx.x()] = init(idx.x());
+        }
+    };
+
     /**
      * Evaluates the polyhedral gravity model for a single face with respect to the
      * computation point and returns the (not yet reduced) per-face contribution.
@@ -323,7 +342,6 @@ namespace
             , _queue(ppb::alpaka3::makeQueue(_device))
             , _verticesM(ppb::alpaka3::getMirror(Vertices, _queue))
             , _facesM(ppb::alpaka3::getMirror(Faces, _queue))
-            , _faceIndices_d(alpaka::onHost::alloc<Idx>(_device, static_cast<Idx>(Faces.size())))
             , _normals_d(alpaka::onHost::alloc<Array3>(_device, static_cast<Idx>(Faces.size())))
             , _partials_d(alpaka::onHost::alloc<GravityModelResult>(_device, static_cast<Idx>(evaluationBlockCount)))
             , _partials_h(alpaka::onHost::allocHost<GravityModelResult>(static_cast<Idx>(evaluationBlockCount)))
@@ -375,17 +393,16 @@ namespace
             PPB_MARKER_GPU_SCOPE("init");
             const Idx num_faces = _faces.size();
 
-            alpaka::onHost::iota<Idx>(_queue, ppb::alpaka3::computeExec, Idx{0}, _faceIndices_d);
-
             using VertexView = decltype(alpaka::makeView(_verticesM));
             using FaceView = decltype(alpaka::makeView(_facesM));
-            InitFunctor<VertexView, FaceView> initFunctor{alpaka::makeView(_verticesM), alpaka::makeView(_facesM)};
-            alpaka::onHost::transform(
-                _queue,
-                ppb::alpaka3::computeExec,
-                _normals_d,
-                alpaka::ScalarFunc{std::move(initFunctor)},
-                _faceIndices_d);
+            NormalKernel<VertexView, FaceView> normalKernel{
+                alpaka::makeView(_verticesM),
+                alpaka::makeView(_facesM)};
+            IdxVec const extent{num_faces};
+            auto frameSpec = alpaka::onHost::getFrameSpec(_device, ppb::alpaka3::computeExec, extent);
+            _queue.enqueue(
+                frameSpec,
+                alpaka::KernelBundle{normalKernel, _normals_d, num_faces});
             alpaka::onHost::wait(_queue);
 
             _initialized = true;
@@ -396,7 +413,6 @@ namespace
 
         VertexMirror _verticesM;
         FaceMirror _facesM;
-        DeviceBuffer<Idx> _faceIndices_d;
         DeviceBuffer<Array3> _normals_d;
         DeviceBuffer<GravityModelResult> _partials_d;
         HostBuffer<GravityModelResult> _partials_h;
