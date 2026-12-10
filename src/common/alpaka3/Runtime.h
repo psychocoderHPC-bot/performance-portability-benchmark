@@ -5,9 +5,9 @@
  *
  * Shared Alpaka v3 bootstrap for all ppb Alpaka v3 backends.
  *
- * The device specification and executor are selected once at compile time:
- * the CUDA target uses the CUDA API/executor, every other build falls back to
- * the host CPU with the serial executor. Having this in one place keeps the
+ * The device specification is selected at compile time. The executor is not
+ * set explicitly; Alpaka picks the fastest executor supported by the selected
+ * device at launch time. Having this in one place keeps the
  * four backends from carrying four copies of the same selection code.
  */
 
@@ -23,16 +23,20 @@ namespace ppb::alpaka3
 #if defined(ALPAKA_CMAKE_TARGET_CUDA)
     inline constexpr auto deviceSpec
         = alpaka::onHost::DeviceSpec{alpaka::api::cuda, alpaka::deviceKind::nvidiaGpu};
-    inline constexpr auto computeExec = alpaka::exec::gpuCuda;
 #elif defined(ALPAKA_CMAKE_TARGET_HIP)
     inline constexpr auto deviceSpec
         = alpaka::onHost::DeviceSpec{alpaka::api::hip, alpaka::deviceKind::amdGpu};
-    inline constexpr auto computeExec = alpaka::exec::gpuHip;
 #else
     inline constexpr auto deviceSpec
         = alpaka::onHost::DeviceSpec{alpaka::api::host, alpaka::deviceKind::cpu};
-    inline constexpr auto computeExec = alpaka::exec::cpuSerial;
 #endif
+
+    /** Let Alpaka choose the fastest executor supported by the selected device.
+     *
+     * On a host CPU this selects OpenMP when Alpaka was built with OpenMP and
+     * falls back to the serial executor when OpenMP is unavailable.
+     */
+    inline constexpr auto computeExec = alpaka::exec::anyExecutor;
 
     /** Create the first device matching the compile-time selected specification. */
     inline auto makeDevice()

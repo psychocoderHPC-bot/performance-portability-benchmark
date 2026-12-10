@@ -1,5 +1,14 @@
 message(STATUS "Setting up Alpaka v3")
 
+# Alpaka's own option name. OFF leaves the host default executor at cpuSerial
+# because CpuOmpBlocks is only supported when OpenMP is available.
+# Accept the descriptive spelling as an alias for the Alpaka option.
+if (DEFINED alpaka_DEP_OpenMP)
+    set(alpaka_DEP_OMP "${alpaka_DEP_OpenMP}" CACHE BOOL
+        "Enable the OpenMP dependency for the Alpaka v3 host executor" FORCE)
+endif ()
+option(alpaka_DEP_OMP "Enable the OpenMP dependency for the Alpaka v3 host executor" ON)
+
 # Alpaka v3 is header-only.  Its CMake package creates the target
 # alpaka::alpaka, which collides with the Alpaka v2 target used by the
 # existing backend.  Populate the source tree without running its CMake and
@@ -111,7 +120,16 @@ function(ppb_alpaka3_finalize target)
         if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
             target_compile_options(${target} PRIVATE -march=native -mtune=native)
         endif ()
-        find_package(OpenMP REQUIRED COMPONENTS CXX)
-        target_link_libraries(${target} PRIVATE OpenMP::OpenMP_CXX)
+        # The manual header-only target does not link oneTBB. Disable the TBB
+        # executor so Alpaka's default executor cannot select it.
+        target_compile_definitions(${target} PRIVATE
+            ALPAKA_DISABLE_TBB
+            ALPAKA_DISABLE_EXEC_CpuTbbBlocks)
+        if (alpaka_DEP_OMP)
+            find_package(OpenMP REQUIRED COMPONENTS CXX)
+            target_link_libraries(${target} PRIVATE OpenMP::OpenMP_CXX)
+        else ()
+            target_compile_definitions(${target} PRIVATE ALPAKA_DISABLE_EXEC_CpuOmpBlocks)
+        endif ()
     endif ()
 endfunction()
