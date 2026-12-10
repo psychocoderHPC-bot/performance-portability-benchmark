@@ -3,8 +3,10 @@
 #include "Impl_Alpaka3.h"
 
 #include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace ppb
 {
@@ -24,14 +26,14 @@ namespace ppb
          * The views use x = column and y = row because Alpaka keeps the last index
          * dimension contiguous, which is the row for the column-major data.
          */
-        template<typename FloatType, typename T_View>
+        template<typename FloatType, typename T_AView, typename T_BView, typename T_CView>
         struct MatMulKernel
         {
             ALPAKA_FN_ACC void operator()(
                 auto const& acc,
-                T_View const A,
-                T_View const B,
-                T_View C) const
+                T_AView const A,
+                T_BView const B,
+                T_CView C) const
             {
                 using namespace alpaka;
 
@@ -132,41 +134,47 @@ namespace ppb
         const IdxVec extentB(config.n, config.k);
         const IdxVec extentC(config.n, config.m);
 
-        // Allocate the device matrices with their native two-dimensional extents.
-        // The implicit pitch makes the last index contiguous, which is the row for
-        // the column-major matrices used by the benchmark.
-        auto devA = alpaka::onHost::alloc<FloatType>(device, extentA);
-        auto devB = alpaka::onHost::alloc<FloatType>(device, extentB);
-        auto devC = alpaka::onHost::alloc<FloatType>(device, extentC);
-
-        auto hostA = alpaka::makeView(alpaka::api::host, a.data(), extentA);
-        auto hostB = alpaka::makeView(alpaka::api::host, b.data(), extentB);
-
-        alpaka::onHost::memcpy(queue, devA, hostA);
-        alpaka::onHost::memcpy(queue, devB, hostB);
-        alpaka::onHost::wait(queue);
-
-        using View = decltype(devA.getView());
-        MatMulKernel<FloatType, View> kernel;
-        IdxVec const frameExtent{tileSize, tileSize};
-        IdxVec const frameCount = alpaka::divCeil(extentC, frameExtent);
-        auto frameSpec = alpaka::onHost::FrameSpec{frameCount, frameExtent, alpaka3::computeExec};
-
-        auto const taskKernel = alpaka::KernelBundle{kernel, devA, devB, devC};
-
-        PPB_MARKER_GPU_START("matmul");
-        const auto start = std::chrono::high_resolution_clock::now();
-        queue.enqueue(frameSpec, taskKernel);
-        alpaka::onHost::wait(queue);
-        const auto end = std::chrono::high_resolution_clock::now();
-        PPB_MARKER_GPU_STOP("matmul");
-
-        const double elapsed_nanoseconds = static_cast<double>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
-
+        // On the host these are views into the input vectors. On a GPU they are
+        // owning buffers with the same extents.
+        auto mirrorA = alpaka3::getMirror(a, queue, extentA);
+        auto mirrorB = alpaka3::getMirror(b, queue, extentB);
         auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extentC);
-        alpaka::onHost::memcpy(queue, resultView, devC);
-        alpaka::onHost::wait(queue);
+
+        auto launch = [&](auto const& A, auto const& B, auto C) -> double
+        {
+            using AView = std::remove_cvref_t<decltype(A)>;
+            using BView = std::remove_cvref_t<decltype(B)>;
+            using CView = std::remove_cvref_t<decltype(C)>;
+            MatMulKernel<FloatType, AView, BView, CView> kernel;
+
+            IdxVec const frameExtent{tileSize, tileSize};
+            IdxVec const frameCount = alpaka::divCeil(extentC, frameExtent);
+            auto frameSpec = alpaka::onHost::FrameSpec{frameCount, frameExtent, alpaka3::computeExec};
+
+            PPB_MARKER_GPU_START("matmul");
+            const auto start = std::chrono::high_resolution_clock::now();
+            queue.enqueue(frameSpec, alpaka::KernelBundle{kernel, A, B, C});
+            alpaka::onHost::wait(queue);
+            const auto end = std::chrono::high_resolution_clock::now();
+            PPB_MARKER_GPU_STOP("matmul");
+            return static_cast<double>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+        };
+
+        using Api = std::remove_cvref_t<decltype(device.getApi())>;
+        double elapsed_nanoseconds = 0.0;
+        if constexpr(std::same_as<Api, alpaka::api::Host>)
+        {
+            elapsed_nanoseconds = launch(mirrorA, mirrorB, resultView);
+        }
+        else
+        {
+            auto devC = alpaka::onHost::alloc<FloatType>(device, extentC);
+            elapsed_nanoseconds = launch(mirrorA.getView(), mirrorB.getView(), devC.getView());
+            alpaka::onHost::wait(queue);
+            alpaka::onHost::memcpy(queue, resultView, devC);
+            alpaka::onHost::wait(queue);
+        }
 
         return std::make_pair(std::move(result), elapsed_nanoseconds);
     }
