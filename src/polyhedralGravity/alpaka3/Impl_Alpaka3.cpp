@@ -366,8 +366,8 @@ namespace
                 Point[1],
                 Point[2]};
 
-            IdxVec const numBlocks{evaluationBlockCount};
-            IdxVec const blockExtent{evaluationBlockSize};
+            alpaka::CVec<uint32_t, evaluationBlockCount> const numBlocks{};
+            alpaka::CVec<uint32_t, evaluationBlockSize> const blockExtent{};
             auto reduceFrameSpec = alpaka::onHost::FrameSpec{numBlocks, blockExtent, ppb::alpaka3::computeExec};
             // The serial executor materializes only one block; zero the unused
             // partials so the host sum does not read uninitialized memory.

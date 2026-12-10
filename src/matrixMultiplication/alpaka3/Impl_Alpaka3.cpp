@@ -146,12 +146,9 @@ namespace ppb
             using CView = std::remove_cvref_t<decltype(alpaka::makeView(C))>;
             MatMulKernel<FloatType, AView, BView, CView> kernel;
 
-            alpaka::Vec<std::size_t, 2u> const frameExtent{
-                static_cast<std::size_t>(tileExtent[0]),
-                static_cast<std::size_t>(tileExtent[1])};
-            alpaka::Vec<std::size_t, 2u> const frameCount{
-                (extentC[0] + frameExtent[0] - 1u) / frameExtent[0],
-                (extentC[1] + frameExtent[1] - 1u) / frameExtent[1]};
+            auto const frameExtent = tileExtent;
+            alpaka::Vec<std::uint32_t, 2u> const frameCount = alpaka::pCast<std::uint32_t>(
+                alpaka::divCeil(extentC, alpaka::pCast<std::size_t>(frameExtent)));
             auto frameSpec = alpaka::onHost::FrameSpec{frameCount, frameExtent, alpaka3::computeExec};
 
             PPB_MARKER_GPU_START("matmul");
