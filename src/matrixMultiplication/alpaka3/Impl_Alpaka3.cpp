@@ -128,7 +128,7 @@ namespace ppb
         const MatrixMultiplicationConfig& config)
     {
         const std::size_t resultSize = config.m * config.n;
-        std::vector<FloatType> result(resultSize, FloatType{0});
+        std::vector<FloatType> result(resultSize);
 
         const IdxVec extentA(config.k, config.m);
         const IdxVec extentB(config.n, config.k);
@@ -138,13 +138,13 @@ namespace ppb
         // owning buffers with the same extents.
         auto mirrorA = alpaka3::getMirror(a, queue, extentA);
         auto mirrorB = alpaka3::getMirror(b, queue, extentB);
-        auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extentC);
+        auto resultMirror = alpaka3::getResultMirror(result, queue, extentC);
 
         auto launch = [&](auto const& A, auto const& B, auto C) -> double
         {
-            using AView = std::remove_cvref_t<decltype(A)>;
-            using BView = std::remove_cvref_t<decltype(B)>;
-            using CView = std::remove_cvref_t<decltype(C)>;
+            using AView = std::remove_cvref_t<decltype(alpaka::makeView(A))>;
+            using BView = std::remove_cvref_t<decltype(alpaka::makeView(B))>;
+            using CView = std::remove_cvref_t<decltype(alpaka::makeView(C))>;
             MatMulKernel<FloatType, AView, BView, CView> kernel;
 
             IdxVec const frameExtent{tileSize, tileSize};
@@ -161,20 +161,8 @@ namespace ppb
                 std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
         };
 
-        using Api = std::remove_cvref_t<decltype(device.getApi())>;
-        double elapsed_nanoseconds = 0.0;
-        if constexpr(std::same_as<Api, alpaka::api::Host>)
-        {
-            elapsed_nanoseconds = launch(mirrorA, mirrorB, resultView);
-        }
-        else
-        {
-            auto devC = alpaka::onHost::alloc<FloatType>(device, extentC);
-            elapsed_nanoseconds = launch(mirrorA.getView(), mirrorB.getView(), devC.getView());
-            alpaka::onHost::wait(queue);
-            alpaka::onHost::memcpy(queue, resultView, devC);
-            alpaka::onHost::wait(queue);
-        }
+        double const elapsed_nanoseconds = launch(mirrorA, mirrorB, resultMirror);
+        alpaka3::copyMirrorBack(result, resultMirror, queue, extentC);
 
         return std::make_pair(std::move(result), elapsed_nanoseconds);
     }
