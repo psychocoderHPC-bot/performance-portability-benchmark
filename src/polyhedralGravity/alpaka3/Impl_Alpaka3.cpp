@@ -369,6 +369,9 @@ namespace
             IdxVec const numBlocks{evaluationBlockCount};
             IdxVec const blockExtent{evaluationBlockSize};
             auto reduceFrameSpec = alpaka::onHost::FrameSpec{numBlocks, blockExtent, ppb::alpaka3::computeExec};
+            // The serial executor materializes only one block; zero the unused
+            // partials so the host sum does not read uninitialized memory.
+            alpaka::onHost::memset(_queue, _partials_d, std::uint8_t{0});
             _queue.enqueue(
                 reduceFrameSpec,
                 alpaka::KernelBundle{evalReduceKernel, _partials_d, num_faces});

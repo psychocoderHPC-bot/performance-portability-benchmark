@@ -7,7 +7,7 @@
  *
  * The device specification and executor are selected once at compile time:
  * the CUDA target uses the CUDA API/executor, every other build falls back to
- * the host CPU with the OpenMP block executor. Having this in one place keeps the
+ * the host CPU with the serial executor. Having this in one place keeps the
  * four backends from carrying four copies of the same selection code.
  */
 
@@ -31,7 +31,7 @@ namespace ppb::alpaka3
 #else
     inline constexpr auto deviceSpec
         = alpaka::onHost::DeviceSpec{alpaka::api::host, alpaka::deviceKind::cpu};
-    inline constexpr auto computeExec = alpaka::exec::cpuOmpBlocks;
+    inline constexpr auto computeExec = alpaka::exec::cpuSerial;
 #endif
 
     /** Create the first device matching the compile-time selected specification. */
