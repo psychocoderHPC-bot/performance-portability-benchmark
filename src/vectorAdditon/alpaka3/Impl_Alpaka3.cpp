@@ -54,11 +54,11 @@ namespace ppb
             const std::size_t size = a.size();
             IdxVec const extent{size};
 
-            auto mirrorA = alpaka3::getMirror(a, queue);
-            auto mirrorB = alpaka3::getMirror(b, queue);
+            auto mirrorA = ppb::alpaka3::getMirror(a, queue);
+            auto mirrorB = ppb::alpaka3::getMirror(b, queue);
 
             std::vector<float_type> result(size);
-            auto resultMirror = alpaka3::getResultMirror(result, queue, extent);
+            auto resultMirror = ppb::alpaka3::getResultMirror(result, queue, extent);
 
             const auto start = std::chrono::high_resolution_clock::now();
             alpaka::onHost::transform(
@@ -73,7 +73,7 @@ namespace ppb
             const double elapsed_nanoseconds = static_cast<double>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
 
-            alpaka3::copyMirrorBack(result, resultMirror, queue, extent);
+            ppb::alpaka3::copyMirrorBack(result, resultMirror, queue, extent);
             return std::make_pair(std::move(result), elapsed_nanoseconds);
         }
 

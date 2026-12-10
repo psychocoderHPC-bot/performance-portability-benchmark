@@ -102,7 +102,7 @@ namespace ppb::alpaka3
     template<typename DataType>
     auto getMirror(std::vector<DataType> const& in, auto const& queue)
     {
-        return getMirror(in, queue, alpaka::Vec<std::size_t, 1u>{in.size()});
+        return ppb::alpaka3::getMirror(in, queue, alpaka::Vec<std::size_t, 1u>{in.size()});
     }
 
 

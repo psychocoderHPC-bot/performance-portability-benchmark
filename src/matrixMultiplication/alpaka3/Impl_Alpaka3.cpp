@@ -136,9 +136,9 @@ namespace ppb
 
         // On the host these are views into the input vectors. On a GPU they are
         // owning buffers with the same extents.
-        auto mirrorA = alpaka3::getMirror(a, queue, extentA);
-        auto mirrorB = alpaka3::getMirror(b, queue, extentB);
-        auto resultMirror = alpaka3::getResultMirror(result, queue, extentC);
+        auto mirrorA = ppb::alpaka3::getMirror(a, queue, extentA);
+        auto mirrorB = ppb::alpaka3::getMirror(b, queue, extentB);
+        auto resultMirror = ppb::alpaka3::getResultMirror(result, queue, extentC);
 
         auto launch = [&](auto const& A, auto const& B, auto C) -> double
         {
@@ -162,7 +162,7 @@ namespace ppb
         };
 
         double const elapsed_nanoseconds = launch(mirrorA, mirrorB, resultMirror);
-        alpaka3::copyMirrorBack(result, resultMirror, queue, extentC);
+        ppb::alpaka3::copyMirrorBack(result, resultMirror, queue, extentC);
 
         return std::make_pair(std::move(result), elapsed_nanoseconds);
     }
