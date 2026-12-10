@@ -14,7 +14,7 @@ namespace ppb
     {
         using IdxVec = alpaka::Vec<std::size_t, 2u>;
 
-        constexpr std::size_t tileSize = 16u;
+        constexpr auto tileExtent = alpaka::CVec<std::uint32_t, 16u, 16u>{};
 
         /** Column-major C = A * B, A is MxK, B is KxN, C is MxN.
          *
@@ -39,7 +39,7 @@ namespace ppb
 
                 // The pinned Alpaka v3 version does not expose acc[frame::extent].
                 // The frame extent is the compile-time tile size used by the host.
-                constexpr auto frameExtentMD = CVec<std::size_t, tileSize, tileSize>{};
+                constexpr auto frameExtentMD = tileExtent;
 
                 using IndexType = typename ALPAKA_TYPEOF(C.getExtents())::index_type;
                 std::size_t const K = A.getExtents()[0];
@@ -50,7 +50,7 @@ namespace ppb
                         IdxRange{
                             ALPAKA_TYPEOF(C.getExtents())::fill(0),
                             C.getExtents(),
-                            frameExtentMD}))
+                            alpaka::pCast<std::size_t>(frameExtentMD)}))
                 {
                     auto sharedATile = onAcc::declareSharedMdArray<FloatType, uniqueId()>(acc, frameExtentMD);
                     auto sharedBTile = onAcc::declareSharedMdArray<FloatType, uniqueId()>(acc, frameExtentMD);
@@ -90,7 +90,7 @@ namespace ppb
                                 IdxRange{frameExtentMD}))
                         {
                             FloatType sum = FloatType{0};
-                            for(IndexType k = 0; k < frameExtentMD[0]; ++k)
+                            for(std::uint32_t k = 0; k < frameExtentMD[0]; ++k)
                                 sum += sharedATile[Vec{k, outIdx[1]}]
                                        * sharedBTile[Vec{outIdx[0], k}];
                             sharedCTile[outIdx] += sum;
@@ -104,10 +104,9 @@ namespace ppb
                             onAcc::worker::threadsInBlock,
                             IdxRange{frameExtentMD}))
                     {
-                        std::size_t const outCol = tileOffsetMD[0] + outIdx[0];
-                        std::size_t const outRow = tileOffsetMD[1] + outIdx[1];
-                        if(outCol < C.getExtents()[0] && outRow < C.getExtents()[1])
-                            C[Vec{outCol, outRow}] = sharedCTile[outIdx];
+                        auto const globalIdx = tileOffsetMD + alpaka::pCast<std::size_t>(outIdx);
+                        if(globalIdx[0] < C.getExtents()[0] && globalIdx[1] < C.getExtents()[1])
+                            C[globalIdx] = sharedCTile[outIdx];
                     }
                 }
             }
@@ -147,8 +146,12 @@ namespace ppb
             using CView = std::remove_cvref_t<decltype(alpaka::makeView(C))>;
             MatMulKernel<FloatType, AView, BView, CView> kernel;
 
-            IdxVec const frameExtent{tileSize, tileSize};
-            IdxVec const frameCount = alpaka::divCeil(extentC, frameExtent);
+            alpaka::Vec<std::size_t, 2u> const frameExtent{
+                static_cast<std::size_t>(tileExtent[0]),
+                static_cast<std::size_t>(tileExtent[1])};
+            alpaka::Vec<std::size_t, 2u> const frameCount{
+                (extentC[0] + frameExtent[0] - 1u) / frameExtent[0],
+                (extentC[1] + frameExtent[1] - 1u) / frameExtent[1]};
             auto frameSpec = alpaka::onHost::FrameSpec{frameCount, frameExtent, alpaka3::computeExec};
 
             PPB_MARKER_GPU_START("matmul");
