@@ -26,6 +26,13 @@ namespace
     template<typename T>
     using HostBuffer = decltype(alpaka::onHost::allocHost<T>(std::declval<IdxVec const&>()));
 
+    using VertexMirror = decltype(ppb::alpaka3::getMirror(
+        std::declval<std::vector<Array3> const&>(),
+        std::declval<ppb::alpaka3::Queue const&>()));
+    using FaceMirror = decltype(ppb::alpaka3::getMirror(
+        std::declval<std::vector<IndexArray3> const&>(),
+        std::declval<ppb::alpaka3::Queue const&>()));
+
     inline IdxVec extentOf(const Idx n)
     {
         return IdxVec{n};
@@ -252,8 +259,8 @@ namespace
             : GravityEvaluableBase(Vertices, Faces, density)
             , _device(ppb::alpaka3::makeDevice())
             , _queue(ppb::alpaka3::makeQueue(_device))
-            , _vertices_d(alpaka::onHost::alloc<Array3>(_device, extentOf(Vertices.size())))
-            , _faces_d(alpaka::onHost::alloc<IndexArray3>(_device, extentOf(Faces.size())))
+            , _verticesM(ppb::alpaka3::getMirror(Vertices, _queue))
+            , _facesM(ppb::alpaka3::getMirror(Faces, _queue))
             , _faceIndices_d(alpaka::onHost::alloc<Idx>(_device, extentOf(Faces.size())))
             , _normals_d(alpaka::onHost::alloc<Array3>(_device, extentOf(Faces.size())))
             , _results_d(alpaka::onHost::alloc<GravityModelResult>(_device, extentOf(Faces.size())))
@@ -268,13 +275,13 @@ namespace
             PPB_MARKER_GPU_SCOPE("evaluate");
 
             const Idx num_faces = _faces.size();
-            using VertexView = decltype(_vertices_d.getView());
-            using FaceView = decltype(_faces_d.getView());
-            using NormalView = decltype(_normals_d.getView());
+            using VertexView = decltype(alpaka::makeView(_verticesM));
+            using FaceView = decltype(alpaka::makeView(_facesM));
+            using NormalView = decltype(alpaka::makeView(_normals_d));
             EvalFunctor<VertexView, FaceView, NormalView> evalFunctor{
-                _vertices_d.getView(),
-                _faces_d.getView(),
-                _normals_d.getView(),
+                alpaka::makeView(_verticesM),
+                alpaka::makeView(_facesM),
+                alpaka::makeView(_normals_d),
                 Point[0],
                 Point[1],
                 Point[2]};
@@ -304,26 +311,16 @@ namespace
         void init()
         {
             PPB_MARKER_GPU_SCOPE("init");
-            const Idx num_vertices = _vertices.size();
             const Idx num_faces = _faces.size();
-
-            auto verticesView
-                = alpaka::makeView(alpaka::api::host, const_cast<Array3 *>(_vertices.data()), extentOf(num_vertices));
-            auto facesView = alpaka::makeView(
-                alpaka::api::host,
-                const_cast<IndexArray3 *>(_faces.data()),
-                extentOf(num_faces));
-            alpaka::onHost::memcpy(_queue, _vertices_d, verticesView);
-            alpaka::onHost::memcpy(_queue, _faces_d, facesView);
 
             std::vector<Idx> faceIndices(num_faces);
             std::iota(faceIndices.begin(), faceIndices.end(), Idx{0});
             auto faceIndicesView = alpaka::makeView(alpaka::api::host, faceIndices.data(), extentOf(num_faces));
             alpaka::onHost::memcpy(_queue, _faceIndices_d, faceIndicesView);
 
-            using VertexView = decltype(_vertices_d.getView());
-            using FaceView = decltype(_faces_d.getView());
-            InitFunctor<VertexView, FaceView> initFunctor{_vertices_d.getView(), _faces_d.getView()};
+            using VertexView = decltype(alpaka::makeView(_verticesM));
+            using FaceView = decltype(alpaka::makeView(_facesM));
+            InitFunctor<VertexView, FaceView> initFunctor{alpaka::makeView(_verticesM), alpaka::makeView(_facesM)};
             alpaka::onHost::transform(
                 _queue,
                 ppb::alpaka3::computeExec,
@@ -338,8 +335,8 @@ namespace
         ppb::alpaka3::Device _device;
         ppb::alpaka3::Queue _queue;
 
-        DeviceBuffer<Array3> _vertices_d;
-        DeviceBuffer<IndexArray3> _faces_d;
+        VertexMirror _verticesM;
+        FaceMirror _facesM;
         DeviceBuffer<Idx> _faceIndices_d;
         DeviceBuffer<Array3> _normals_d;
         DeviceBuffer<GravityModelResult> _results_d;

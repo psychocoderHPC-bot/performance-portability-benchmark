@@ -298,20 +298,20 @@ namespace ppb
         const std::size_t n = _particles->size;
         const auto dt = static_cast<FloatType>(_config.deltaT);
 
-        using View = decltype(_particles->posX.getView());
+        using View = decltype(alpaka::makeView(_particles->posX));
         auto views = ParticleViews<View>{
-            _particles->posX.getView(),
-            _particles->posY.getView(),
-            _particles->posZ.getView(),
-            _particles->velX.getView(),
-            _particles->velY.getView(),
-            _particles->velZ.getView(),
-            _particles->forceX.getView(),
-            _particles->forceY.getView(),
-            _particles->forceZ.getView(),
-            _particles->oldForceX.getView(),
-            _particles->oldForceY.getView(),
-            _particles->oldForceZ.getView()};
+            alpaka::makeView(_particles->posX),
+            alpaka::makeView(_particles->posY),
+            alpaka::makeView(_particles->posZ),
+            alpaka::makeView(_particles->velX),
+            alpaka::makeView(_particles->velY),
+            alpaka::makeView(_particles->velZ),
+            alpaka::makeView(_particles->forceX),
+            alpaka::makeView(_particles->forceY),
+            alpaka::makeView(_particles->forceZ),
+            alpaka::makeView(_particles->oldForceX),
+            alpaka::makeView(_particles->oldForceY),
+            alpaka::makeView(_particles->oldForceZ)};
         PositionResetKernel<FloatType, View> kernel;
         auto frameSpec = makeFrameSpec<FloatType>(n, _device);
         auto task = alpaka::KernelBundle{
@@ -338,20 +338,20 @@ namespace ppb
         const std::size_t n = _particles->size;
         const auto dt = static_cast<FloatType>(_config.deltaT);
 
-        using View = decltype(_particles->velX.getView());
+        using View = decltype(alpaka::makeView(_particles->velX));
         auto views = ParticleViews<View>{
-            _particles->posX.getView(),
-            _particles->posY.getView(),
-            _particles->posZ.getView(),
-            _particles->velX.getView(),
-            _particles->velY.getView(),
-            _particles->velZ.getView(),
-            _particles->forceX.getView(),
-            _particles->forceY.getView(),
-            _particles->forceZ.getView(),
-            _particles->oldForceX.getView(),
-            _particles->oldForceY.getView(),
-            _particles->oldForceZ.getView()};
+            alpaka::makeView(_particles->posX),
+            alpaka::makeView(_particles->posY),
+            alpaka::makeView(_particles->posZ),
+            alpaka::makeView(_particles->velX),
+            alpaka::makeView(_particles->velY),
+            alpaka::makeView(_particles->velZ),
+            alpaka::makeView(_particles->forceX),
+            alpaka::makeView(_particles->forceY),
+            alpaka::makeView(_particles->forceZ),
+            alpaka::makeView(_particles->oldForceX),
+            alpaka::makeView(_particles->oldForceY),
+            alpaka::makeView(_particles->oldForceZ)};
         VelocityKernel<FloatType, View> kernel;
         auto frameSpec = makeFrameSpec<FloatType>(n, _device);
         auto task = alpaka::KernelBundle{
@@ -374,20 +374,20 @@ namespace ppb
         PPB_MARKER_GPU_SCOPE(_forcesTag);
         const std::size_t n = _particles->size;
 
-        using View = decltype(_particles->posX.getView());
+        using View = decltype(alpaka::makeView(_particles->posX));
         auto views = ParticleViews<View>{
-            _particles->posX.getView(),
-            _particles->posY.getView(),
-            _particles->posZ.getView(),
-            _particles->velX.getView(),
-            _particles->velY.getView(),
-            _particles->velZ.getView(),
-            _particles->forceX.getView(),
-            _particles->forceY.getView(),
-            _particles->forceZ.getView(),
-            _particles->oldForceX.getView(),
-            _particles->oldForceY.getView(),
-            _particles->oldForceZ.getView()};
+            alpaka::makeView(_particles->posX),
+            alpaka::makeView(_particles->posY),
+            alpaka::makeView(_particles->posZ),
+            alpaka::makeView(_particles->velX),
+            alpaka::makeView(_particles->velY),
+            alpaka::makeView(_particles->velZ),
+            alpaka::makeView(_particles->forceX),
+            alpaka::makeView(_particles->forceY),
+            alpaka::makeView(_particles->forceZ),
+            alpaka::makeView(_particles->oldForceX),
+            alpaka::makeView(_particles->oldForceY),
+            alpaka::makeView(_particles->oldForceZ)};
         NativeForceKernel<FloatType, View> kernel;
         auto frameSpec = makeFrameSpec<FloatType>(n, _device);
         auto task = alpaka::KernelBundle{
