@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "alpaka3/Runtime.h"
+#include "common/alpaka3/Runtime.h"
 
 namespace
 {

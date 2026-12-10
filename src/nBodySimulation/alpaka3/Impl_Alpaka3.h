@@ -7,7 +7,7 @@
 
 #include <alpaka/alpaka.hpp>
 
-#include "alpaka3/Runtime.h"
+#include "common/alpaka3/Runtime.h"
 #include "nBodySimulation/NBodySimulation.h"
 #include "nBodySimulation/Particle.h"
 

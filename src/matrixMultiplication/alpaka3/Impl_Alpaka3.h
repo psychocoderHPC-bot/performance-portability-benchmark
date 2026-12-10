@@ -6,7 +6,7 @@
 
 #include <alpaka/alpaka.hpp>
 
-#include "alpaka3/Runtime.h"
+#include "common/alpaka3/Runtime.h"
 #include "matrixMultiplication/MatrixMultiplication.h"
 
 namespace ppb
