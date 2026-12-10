@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -262,6 +261,58 @@ namespace
         }
     };
 
+    constexpr uint32_t evaluationBlockCount = 64u;
+    constexpr uint32_t evaluationBlockSize = 256u;
+
+    /** Evaluate all faces and reduce each block to one partial result. */
+    template<typename T_VertexView, typename T_FaceView, typename T_NormalView>
+    struct EvalReduceKernel
+    {
+        T_VertexView vertices;
+        T_FaceView faces;
+        T_NormalView normals;
+        FloatType p1;
+        FloatType p2;
+        FloatType p3;
+
+        ALPAKA_FN_ACC void operator()(
+            auto const& acc,
+            alpaka::concepts::IMdSpan auto partials,
+            Idx numFaces) const
+        {
+            using namespace alpaka;
+            auto const threadCount = acc[layer::thread].count().product();
+            auto const threadIdx = linearize(acc[layer::thread].count(), acc[layer::thread].idx());
+            auto const blockIdx = linearize(acc[layer::block].count(), acc[layer::block].idx());
+
+            EvalFunctor<T_VertexView, T_FaceView, T_NormalView> eval{vertices, faces, normals, p1, p2, p3};
+            GravityModelResult local{};
+            for(auto idx : onAcc::makeIdxMap(
+                    acc,
+                    onAcc::worker::linearThreadsInGrid,
+                    IdxRange{numFaces}))
+                local += eval(idx.x());
+
+            auto shared = onAcc::declareSharedMdArray<GravityModelResult, uniqueId()>(
+                acc,
+                CVec<uint32_t, evaluationBlockSize>{});
+            shared[Vec<uint32_t, 1u>{static_cast<uint32_t>(threadIdx)}] = local;
+            onAcc::syncBlockThreads(acc);
+
+            for(uint32_t offset = static_cast<uint32_t>(threadCount) / 2u; offset > 0u; offset /= 2u)
+            {
+                if(threadIdx < offset)
+                    shared[Vec<uint32_t, 1u>{static_cast<uint32_t>(threadIdx)}]
+                        += shared[Vec<uint32_t, 1u>{static_cast<uint32_t>(threadIdx) + offset}];
+                onAcc::syncBlockThreads(acc);
+            }
+
+            if(threadIdx == 0u)
+                partials[Vec<uint32_t, 1u>{static_cast<uint32_t>(blockIdx)}]
+                    = shared[Vec<uint32_t, 1u>{0u}];
+        }
+    };
+
     class GravityEvaluable : public GravityEvaluableBase
     {
     public:
@@ -276,8 +327,8 @@ namespace
             , _facesM(ppb::alpaka3::getMirror(Faces, _queue))
             , _faceIndices_d(alpaka::onHost::alloc<Idx>(_device, extentOf(Faces.size())))
             , _normals_d(alpaka::onHost::alloc<Array3>(_device, extentOf(Faces.size())))
-            , _results_d(alpaka::onHost::alloc<GravityModelResult>(_device, extentOf(Faces.size())))
-            , _results_h(alpaka::onHost::allocHost<GravityModelResult>(extentOf(Faces.size())))
+            , _partials_d(alpaka::onHost::alloc<GravityModelResult>(_device, extentOf(evaluationBlockCount)))
+            , _partials_h(alpaka::onHost::allocHost<GravityModelResult>(extentOf(evaluationBlockCount)))
         {
         }
 
@@ -291,27 +342,27 @@ namespace
             using VertexView = decltype(alpaka::makeView(_verticesM));
             using FaceView = decltype(alpaka::makeView(_facesM));
             using NormalView = decltype(alpaka::makeView(_normals_d));
-            EvalFunctor<VertexView, FaceView, NormalView> evalFunctor{
+            EvalReduceKernel<VertexView, FaceView, NormalView> evalReduceKernel{
                 alpaka::makeView(_verticesM),
                 alpaka::makeView(_facesM),
                 alpaka::makeView(_normals_d),
                 Point[0],
                 Point[1],
                 Point[2]};
-            alpaka::onHost::transform(
-                _queue,
-                ppb::alpaka3::computeExec,
-                _results_d,
-                alpaka::ScalarFunc{std::move(evalFunctor)},
-                _faceIndices_d);
 
-            // Copy the per-face contributions back into the preallocated host buffer and reduce them on the host.
-            alpaka::onHost::memcpy(_queue, _results_h, _results_d);
+            IdxVec const numBlocks{evaluationBlockCount};
+            IdxVec const blockExtent{evaluationBlockSize};
+            auto reduceFrameSpec = alpaka::onHost::FrameSpec{numBlocks, blockExtent, ppb::alpaka3::computeExec};
+            _queue.enqueue(
+                reduceFrameSpec,
+                alpaka::KernelBundle{evalReduceKernel, _partials_d, num_faces});
+            alpaka::onHost::wait(_queue);
+            alpaka::onHost::memcpy(_queue, _partials_h, _partials_d);
             alpaka::onHost::wait(_queue);
 
             GravityModelResult result{};
-            for (Idx i = 0; i < num_faces; ++i)
-                result += _results_h[i];
+            for(Idx i = 0; i < evaluationBlockCount; ++i)
+                result += _partials_h[i];
 
             const double prefix = GRAVITATIONAL_CONSTANT * _density;
             result.potential = (result.potential * prefix) / 2.0;
@@ -326,10 +377,7 @@ namespace
             PPB_MARKER_GPU_SCOPE("init");
             const Idx num_faces = _faces.size();
 
-            std::vector<Idx> faceIndices(num_faces);
-            std::iota(faceIndices.begin(), faceIndices.end(), Idx{0});
-            auto faceIndicesView = alpaka::makeView(alpaka::api::host, faceIndices.data(), extentOf(num_faces));
-            alpaka::onHost::memcpy(_queue, _faceIndices_d, faceIndicesView);
+            alpaka::onHost::iota<Idx>(_queue, ppb::alpaka3::computeExec, Idx{0}, _faceIndices_d);
 
             using VertexView = decltype(alpaka::makeView(_verticesM));
             using FaceView = decltype(alpaka::makeView(_facesM));
@@ -352,8 +400,8 @@ namespace
         FaceMirror _facesM;
         DeviceBuffer<Idx> _faceIndices_d;
         DeviceBuffer<Array3> _normals_d;
-        DeviceBuffer<GravityModelResult> _results_d;
-        HostBuffer<GravityModelResult> _results_h;
+        DeviceBuffer<GravityModelResult> _partials_d;
+        HostBuffer<GravityModelResult> _partials_h;
     };
 } // namespace
 
