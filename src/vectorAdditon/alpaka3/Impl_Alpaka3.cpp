@@ -5,8 +5,6 @@
 #include <alpaka/alpaka.hpp>
 
 #include <chrono>
-#include <concepts>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -17,9 +15,9 @@ namespace ppb
 {
     /** Alpaka v3 vector addition.
      *
-     * The host vectors are wrapped in zero-copy views, the inputs are copied to the device and the
-     * addition runs through alpaka's onHost::transform algorithm. Only the kernel launch and its
-     * completion are timed; the surrounding copies are excluded.
+     * The inputs use getMirror: a host view on the host, an allocated device buffer otherwise.
+     * The result uses getResultMirror and is copied back only for non-host queues. The addition
+     * runs through alpaka's onHost::transform algorithm.
      */
     /** SIMD element-wise addition used by onHost::transform.
      *
@@ -60,40 +58,22 @@ namespace ppb
             auto mirrorB = alpaka3::getMirror(b, queue);
 
             std::vector<float_type> result(size);
-            auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extent);
+            auto resultMirror = alpaka3::getResultMirror(result, queue, extent);
 
-            using Api = std::remove_cvref_t<decltype(device.getApi())>;
             const auto start = std::chrono::high_resolution_clock::now();
-            if constexpr(std::same_as<Api, alpaka::api::Host>)
-            {
-                // The host mirror is already a view over a and b. Write directly
-                // into the result vector, without staging buffers or copies.
-                alpaka::onHost::transform(
-                    queue,
-                    alpaka3::computeExec,
-                    resultView,
-                    VAdd{},
-                    mirrorA,
-                    mirrorB);
-            }
-            else
-            {
-                auto devC = alpaka::onHost::alloc<FloatType>(device, extent);
-                alpaka::onHost::transform(
-                    queue,
-                    alpaka3::computeExec,
-                    devC,
-                    VAdd{},
-                    mirrorA,
-                    mirrorB);
-                alpaka::onHost::wait(queue);
-                alpaka::onHost::memcpy(queue, resultView, devC);
-            }
+            alpaka::onHost::transform(
+                queue,
+                alpaka3::computeExec,
+                resultMirror,
+                VAdd{},
+                mirrorA,
+                mirrorB);
             alpaka::onHost::wait(queue);
             const auto end = std::chrono::high_resolution_clock::now();
             const double elapsed_nanoseconds = static_cast<double>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
 
+            alpaka3::copyMirrorBack(result, resultMirror, queue, extent);
             return std::make_pair(std::move(result), elapsed_nanoseconds);
         }
 
