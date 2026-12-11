@@ -33,10 +33,6 @@ if (CMAKE_CUDA_COMPILER AND PPB_ENABLE_CUDA)
     add_subdirectory(cuda)
 endif ()
 
-if (${PPB_ENABLE_Alpaka})
-    add_subdirectory(alpaka)
-endif ()
-
 if (${PPB_ENABLE_OpenMP})
     add_subdirectory(openmp)
 endif ()

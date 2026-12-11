@@ -81,7 +81,6 @@ option(PPB_ENABLE_Raja "Enable RAJA Target" OFF)
 option(PPB_ENABLE_CUDA "Enable Cuda and Thrust Targets" ${CUDAToolkit_FOUND})
 option(PPB_ENABLE_HIP "Enable Hip Targets" ${HIP_FOUND})
 option(PPB_ENABLE_Metal "Enable MetalCpp (Only on macOS!)" OFF)
-option(PPB_ENABLE_Alpaka "Enable Alpaka" OFF)
 
 option(PPB_ENABLE_VectorAddition "Enable VectorAddition Benchmarks" ON)
 option(PPB_ENABLE_MatrixMultiplication "Enable MatrixMultiplication Benchmarks" ON)
@@ -121,7 +120,6 @@ message(STATUS "OpenCL                          ${PPB_ENABLE_OpenCL}")
 message(STATUS "Boost::Compute (needs OpenCL)   ${PPB_ENABLE_Boost}")
 message(STATUS "CUDA                            ${PPB_ENABLE_CUDA}")
 message(STATUS "HIP                             ${PPB_ENABLE_HIP}")
-message(STATUS "Alpaka                          ${PPB_ENABLE_Alpaka}")
 message(STATUS "Metal (Apple)                   ${PPB_ENABLE_Metal}")
 message(STATUS "####################################################")
 message(STATUS "VectorAddition                  ${PPB_ENABLE_VectorAddition}")
@@ -256,10 +254,6 @@ endif ()
 
 if (${PPB_ENABLE_Metal})
     include(metal)
-endif ()
-
-if (${PPB_ENABLE_Alpaka})
-    include(alpaka)
 endif ()
 
 # Vulkan Inclusion

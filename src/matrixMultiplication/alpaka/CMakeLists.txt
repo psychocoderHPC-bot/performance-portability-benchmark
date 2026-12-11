@@ -1,6 +1,0 @@
-alpaka_add_library(matMul_alpaka_lib STATIC Impl_Alpaka.cpp Impl_Alpaka.h)
-target_compile_features(matMul_alpaka_lib PUBLIC cxx_std_17)
-target_link_libraries(matMul_alpaka_lib PUBLIC matMul_lib alpaka::alpaka)
-
-alpaka_add_executable(matMul_alpaka main.cpp)
-target_link_libraries(matMul_alpaka PUBLIC matMul_alpaka_lib)
