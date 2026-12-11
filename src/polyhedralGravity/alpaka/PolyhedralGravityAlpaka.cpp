@@ -51,25 +51,12 @@ namespace {
             static_cast<Idx>(acc[layer::thread].count().product());
     }
 
-    struct FaceRange {
-        Idx begin;
-        Idx end;
-    };
-
-    /** Contiguous slice of the face range handled by the calling thread. */
-    ALPAKA_FN_ACC inline FaceRange threadFaceRange(auto const &acc, Idx numFaces) {
-        Idx const thread = globalThreadIdx(acc);
-        Idx const threadCount = globalThreadCount(acc);
-        Idx const chunk = alpaka::divCeil(numFaces, threadCount);
-        Idx const begin = thread * chunk;
-        return {begin, begin + chunk < numFaces ? begin + chunk : numFaces};
-    }
-
     /** Compute one plane normal per face without an index buffer. */
     struct NormalKernel {
         ALPAKA_FN_ACC void operator()(auto const &acc, auto vertices, auto faces, auto normals, Idx numFaces) const {
-            FaceRange const range = threadFaceRange(acc, numFaces);
-            for (Idx i = range.begin; i < range.end; ++i)
+            Idx const globalThread = globalThreadIdx(acc);
+            Idx const gridThreadCount = globalThreadCount(acc);
+            for (Idx i = globalThread; i < numFaces; i += gridThreadCount)
                 normals[i] = faceNormal(vertices, faces, i);
         }
     };
@@ -277,7 +264,7 @@ namespace {
         else {
             // One face per thread, 256 threads per block.
             threadsPerBlock = 256;
-            numFrames = alpaka::divCeil(numFaces, threadsPerBlock);
+            numFrames = alpaka::divExZero(numFaces, threadsPerBlock);
         }
         return alpaka::onHost::FrameSpec{IdxVec{numFrames}, IdxVec{threadsPerBlock}, ppb::alpakaBackend::computeExec};
     }
@@ -305,8 +292,9 @@ namespace {
 
             EvalFunctor functor{vertices, faces, normals, p1, p2, p3};
             GravityModelResult local{};
-            FaceRange const range = threadFaceRange(acc, numFaces);
-            for (Idx i = range.begin; i < range.end; ++i)
+            Idx const globalThread = globalThreadIdx(acc);
+            Idx const gridThreadCount = globalThreadCount(acc);
+            for (Idx i = globalThread; i < numFaces; i += gridThreadCount)
                 functor.accumulate(local, i);
 
             auto *shared = onAcc::getDynSharedMem<GravityModelResult>(acc);
