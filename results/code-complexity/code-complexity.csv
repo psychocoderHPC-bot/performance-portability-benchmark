@@ -65,7 +65,7 @@ NBody,Slang-Cuda[VerletLists],1315,128,538,5531,3805
 NBody,Slang-Vulkan[VerletLists],1369,113,581,6193,4191
 PolyhedralGravity,CPP,443,71,263,1958,1546
 PolyhedralGravity,AdaptiveCpp,480,85,287,2139,1647
-PolyhedralGravity,Alpaka,824,108,455,3418,2461
+PolyhedralGravity,Alpaka,768,107,456,3438,2487
 PolyhedralGravity,Boost,648,109,351,2876,2149
 PolyhedralGravity,Cuda,628,106,326,2775,2095
 PolyhedralGravity,Hip,663,108,330,3061,2285
