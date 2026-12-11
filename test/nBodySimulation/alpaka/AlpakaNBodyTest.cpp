@@ -2,7 +2,7 @@
 #include "gtest/gtest.h"
 
 #include "NBodyTest.h"
-#include "nBodySimulation/alpaka/Impl_AlpakaSimd.h"
+#include "nBodySimulation/alpaka/Impl_Alpaka.h"
 
 TEST_P(NBodyTest, ImplAlpaka_Implementation) {
     const int size = GetParam();

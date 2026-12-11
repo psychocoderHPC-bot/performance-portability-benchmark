@@ -212,7 +212,7 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
     )
     for framework, dialect, directory in nbody_single:
         if framework == "Alpaka":
-            # Split below so the SIMD aggregate does not include the native .cpp.
+            # Alpaka has one N-body implementation; added explicitly below.
             continue
         sources = list(files_below(source, f"nBodySimulation/{directory}"))
         if framework == "Boost":
@@ -222,8 +222,6 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
         "NBody", "Alpaka", "alpaka",
         "nBodySimulation/alpaka/NBodyAlpaka.cpp",
         "nBodySimulation/alpaka/Impl_Alpaka.h",
-        "nBodySimulation/alpaka/NBodyAlpakaSimd.cpp",
-        "nBodySimulation/alpaka/Impl_AlpakaSimd.h",
         "common/alpaka/Runtime.h",
     ))
     kokkos_base = (

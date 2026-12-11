@@ -3,7 +3,7 @@
 #include <benchmark/benchmark.h>
 
 #include "nBodySimulation/NBodySimulation.h"
-#include "nBodySimulation/alpaka/Impl_AlpakaSimd.h"
+#include "nBodySimulation/alpaka/Impl_Alpaka.h"
 
 BENCHMARK(ppb::NBodySimulation<ppb::ImplAlpaka<ppb::NBodyBenchmarkConf::float_type>>::benchmark)
     ->Name("NBody")

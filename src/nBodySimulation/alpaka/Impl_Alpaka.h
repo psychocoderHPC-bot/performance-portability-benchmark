@@ -44,9 +44,13 @@ namespace ppb {
         std::vector<Particle<FloatType>> toParticles(alpakaBackend::Queue const &queue) const;
     };
 
-    /** Alpaka v3 n-body implementation using velocity Verlet and a Lennard-Jones force. */
+    /** Alpaka v3 n-body implementation using velocity Verlet and a Lennard-Jones force.
+     *
+     * The force loop is the SIMD transform-reduce implementation. There is no
+     * separate scalar n-body backend.
+     */
     template <typename FloatType>
-    class ImplAlpakaBase {
+    class ImplAlpaka {
     protected:
         alpakaBackend::Device _device;
         alpakaBackend::Queue _queue;
@@ -55,7 +59,6 @@ namespace ppb {
         ParticleSimulationTimings _timings;
         std::optional<AlpakaParticleSoA<FloatType>> _particles{std::nullopt};
 
-        /** Marker tags have to be unique within one executable, which also runs the SIMD variant. */
         const char *_positionsTag{"positions"};
         const char *_velocitiesTag{"velocities"};
         const char *_forcesTag{"forces"};
@@ -63,9 +66,7 @@ namespace ppb {
     public:
         using float_type = FloatType;
 
-        explicit ImplAlpakaBase(const ParticleSimulationConfig<FloatType> &config);
-
-        virtual ~ImplAlpakaBase() = default;
+        explicit ImplAlpaka(const ParticleSimulationConfig<FloatType> &config);
 
         std::pair<std::vector<Particle<FloatType>>, ParticleSimulationTimings>
         simulate(const std::vector<Particle<FloatType>> &particles);
@@ -74,6 +75,6 @@ namespace ppb {
 
         void updateVelocities();
 
-        virtual void computeForces() = 0;
+        void computeForces();
     };
 } // namespace ppb
