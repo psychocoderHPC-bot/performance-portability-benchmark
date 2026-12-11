@@ -14,21 +14,38 @@
 namespace ppb {
     using AlpakaIdxVec = alpaka::Vec<std::size_t, 1u>;
 
+    enum class ParticleProperty : std::size_t {
+        posX,
+        posY,
+        posZ,
+        velX,
+        velY,
+        velZ,
+        forceX,
+        forceY,
+        forceZ,
+        oldForceX,
+        oldForceY,
+        oldForceZ,
+        mass,
+        count
+    };
+
     /** Structure-of-arrays storage for the particles on host and device. */
     template <typename FloatType>
     struct AlpakaParticleSoA {
         using float_type = FloatType;
         using Buffer2D = decltype(alpaka::onHost::alloc<FloatType>(
             std::declval<alpakaBackend::Device const &>(), std::declval<alpaka::Vec<std::size_t, 2u> const &>()));
-        static constexpr std::size_t propertyCount = 13u;
+        static constexpr std::size_t propertyCount = static_cast<std::size_t>(ParticleProperty::count);
 
         const std::vector<Particle<FloatType>> &_ref;
         std::size_t size;
         Buffer2D _data;
 
-        auto property(std::size_t index) {
+        auto property(ParticleProperty property) {
             std::size_t const pitch = alpaka::onHost::getPitches(_data)[0] / sizeof(FloatType);
-            auto *ptr = alpaka::onHost::data(_data) + index * pitch;
+            auto *ptr = alpaka::onHost::data(_data) + static_cast<std::size_t>(property) * pitch;
             return alpaka::makeView(alpaka::getApi(_data), ptr, AlpakaIdxVec{size}, alpaka::getAlignment(_data));
         }
 

@@ -18,11 +18,11 @@ namespace ppb {
         inline auto makeFrameSpec(std::size_t n, alpakaBackend::Device &device) {
             // One warp reduces all j contributions for one particle. Four warps
             // share a block so the frame stays a multiple of the warp size.
-            constexpr uint32_t warpsPerBlock = 4u;
             auto devProps = device.getDeviceProperties();
+            uint32_t const warpsPerBlock = devProps.warpSize == 1u ? 1u : 4u;
             uint32_t const frameExtent = warpsPerBlock * devProps.warpSize;
             uint32_t const numeFrames =
-                static_cast<uint32_t>(alpaka::divCeil(n, static_cast<std::size_t>(warpsPerBlock)));
+                static_cast<uint32_t>(alpaka::divExZero(n, static_cast<std::size_t>(warpsPerBlock)));
             return alpaka::onHost::FrameSpec{IdxVec{static_cast<std::size_t>(numeFrames)},
                                              IdxVec{static_cast<std::size_t>(frameExtent)}, alpakaBackend::computeExec};
         }
@@ -44,11 +44,14 @@ namespace ppb {
         };
 
         inline auto makeParticleViews(auto &&particles) {
-            using View = decltype(particles.property(0u));
-            return ParticleViews<View>{particles.property(0u), particles.property(1u),  particles.property(2u),
-                                       particles.property(3u), particles.property(4u),  particles.property(5u),
-                                       particles.property(6u), particles.property(7u),  particles.property(8u),
-                                       particles.property(9u), particles.property(10u), particles.property(11u)};
+            using View = decltype(particles.property(ParticleProperty::posX));
+            return ParticleViews<View>{
+                particles.property(ParticleProperty::posX),      particles.property(ParticleProperty::posY),
+                particles.property(ParticleProperty::posZ),      particles.property(ParticleProperty::velX),
+                particles.property(ParticleProperty::velY),      particles.property(ParticleProperty::velZ),
+                particles.property(ParticleProperty::forceX),    particles.property(ParticleProperty::forceY),
+                particles.property(ParticleProperty::forceZ),    particles.property(ParticleProperty::oldForceX),
+                particles.property(ParticleProperty::oldForceY), particles.property(ParticleProperty::oldForceZ)};
         }
 
 
@@ -213,16 +216,16 @@ namespace ppb {
             const auto position = particles[i].getPosition();
             const auto velocity = particles[i].getVelocity();
             const auto force = particles[i].getForce();
-            hostData[0u * hostPitch + i] = position[0];
-            hostData[1u * hostPitch + i] = position[1];
-            hostData[2u * hostPitch + i] = position[2];
-            hostData[3u * hostPitch + i] = velocity[0];
-            hostData[4u * hostPitch + i] = velocity[1];
-            hostData[5u * hostPitch + i] = velocity[2];
-            hostData[6u * hostPitch + i] = force[0];
-            hostData[7u * hostPitch + i] = force[1];
-            hostData[8u * hostPitch + i] = force[2];
-            hostData[12u * hostPitch + i] = FloatType{1};
+            hostData[static_cast<std::size_t>(ParticleProperty::posX) * hostPitch + i] = position[0];
+            hostData[static_cast<std::size_t>(ParticleProperty::posY) * hostPitch + i] = position[1];
+            hostData[static_cast<std::size_t>(ParticleProperty::posZ) * hostPitch + i] = position[2];
+            hostData[static_cast<std::size_t>(ParticleProperty::velX) * hostPitch + i] = velocity[0];
+            hostData[static_cast<std::size_t>(ParticleProperty::velY) * hostPitch + i] = velocity[1];
+            hostData[static_cast<std::size_t>(ParticleProperty::velZ) * hostPitch + i] = velocity[2];
+            hostData[static_cast<std::size_t>(ParticleProperty::forceX) * hostPitch + i] = force[0];
+            hostData[static_cast<std::size_t>(ParticleProperty::forceY) * hostPitch + i] = force[1];
+            hostData[static_cast<std::size_t>(ParticleProperty::forceZ) * hostPitch + i] = force[2];
+            hostData[static_cast<std::size_t>(ParticleProperty::mass) * hostPitch + i] = FloatType{1};
         }
         alpaka::onHost::memcpy(queue, _data, host);
         alpaka::onHost::wait(queue);
@@ -238,11 +241,15 @@ namespace ppb {
         alpaka::onHost::wait(queue);
         auto const *hostData = alpaka::onHost::data(host);
         for (std::size_t i = 0; i < size; ++i) {
-            out[i].setPosition(
-                {hostData[0u * hostPitch + i], hostData[1u * hostPitch + i], hostData[2u * hostPitch + i]});
-            out[i].setVelocity(
-                {hostData[3u * hostPitch + i], hostData[4u * hostPitch + i], hostData[5u * hostPitch + i]});
-            out[i].setForce({hostData[6u * hostPitch + i], hostData[7u * hostPitch + i], hostData[8u * hostPitch + i]});
+            out[i].setPosition({hostData[static_cast<std::size_t>(ParticleProperty::posX) * hostPitch + i],
+                                hostData[static_cast<std::size_t>(ParticleProperty::posY) * hostPitch + i],
+                                hostData[static_cast<std::size_t>(ParticleProperty::posZ) * hostPitch + i]});
+            out[i].setVelocity({hostData[static_cast<std::size_t>(ParticleProperty::velX) * hostPitch + i],
+                                hostData[static_cast<std::size_t>(ParticleProperty::velY) * hostPitch + i],
+                                hostData[static_cast<std::size_t>(ParticleProperty::velZ) * hostPitch + i]});
+            out[i].setForce({hostData[static_cast<std::size_t>(ParticleProperty::forceX) * hostPitch + i],
+                             hostData[static_cast<std::size_t>(ParticleProperty::forceY) * hostPitch + i],
+                             hostData[static_cast<std::size_t>(ParticleProperty::forceZ) * hostPitch + i]});
         }
         return out;
     }
@@ -319,13 +326,13 @@ namespace ppb {
 
         SimdForceKernel kernel;
         auto task = alpaka::KernelBundle{kernel,
-                                         _particles->property(0u),
-                                         _particles->property(1u),
-                                         _particles->property(2u),
-                                         _particles->property(6u),
-                                         _particles->property(7u),
-                                         _particles->property(8u),
-                                         _particles->property(12u),
+                                         _particles->property(ParticleProperty::posX),
+                                         _particles->property(ParticleProperty::posY),
+                                         _particles->property(ParticleProperty::posZ),
+                                         _particles->property(ParticleProperty::forceX),
+                                         _particles->property(ParticleProperty::forceY),
+                                         _particles->property(ParticleProperty::forceZ),
+                                         _particles->property(ParticleProperty::mass),
                                          n};
 
         const auto start = std::chrono::high_resolution_clock::now();
