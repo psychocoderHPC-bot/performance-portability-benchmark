@@ -27,19 +27,19 @@ namespace ppb {
                                              IdxVec{static_cast<std::size_t>(frameExtent)}, alpakaBackend::computeExec};
         }
 
-        /** Frame specification for the O(N) position and velocity updates.
+        /** Executor for the O(N) position and velocity updates.
          *
          * A host OpenMP team costs more than the update itself for the small and
          * medium particle counts in this benchmark. Run the linear updates with the
          * serial executor on the host; the O(N^2) force kernel keeps the parallel
          * frame specification.
          */
-        inline auto makeLinearFrameSpec(std::size_t n, alpakaBackend::Device &device) {
+        inline auto makeLinearExecutor() {
             using Exec = ALPAKA_TYPEOF(alpakaBackend::computeExec);
             if constexpr (std::same_as<Exec, alpaka::exec::CpuOmpBlocks>)
-                return alpaka::onHost::FrameSpec{IdxVec{1}, IdxVec{1}, alpaka::exec::cpuSerial};
+                return alpaka::exec::cpuSerial;
             else
-                return makeFrameSpec(n, device);
+                return alpakaBackend::computeExec;
         }
 
         template <typename T_View>
@@ -59,58 +59,75 @@ namespace ppb {
         };
 
         inline auto makeParticleViews(auto &&particles) {
-            using View = decltype(particles.property(ParticleProperty::posX));
+            using View = decltype(particles.property(Attribute::posX));
             return ParticleViews<View>{
-                particles.property(ParticleProperty::posX),      particles.property(ParticleProperty::posY),
-                particles.property(ParticleProperty::posZ),      particles.property(ParticleProperty::velX),
-                particles.property(ParticleProperty::velY),      particles.property(ParticleProperty::velZ),
-                particles.property(ParticleProperty::forceX),    particles.property(ParticleProperty::forceY),
-                particles.property(ParticleProperty::forceZ),    particles.property(ParticleProperty::oldForceX),
-                particles.property(ParticleProperty::oldForceY), particles.property(ParticleProperty::oldForceZ)};
+                particles.property(Attribute::posX),      particles.property(Attribute::posY),
+                particles.property(Attribute::posZ),      particles.property(Attribute::velX),
+                particles.property(Attribute::velY),      particles.property(Attribute::velZ),
+                particles.property(Attribute::forceX),    particles.property(Attribute::forceY),
+                particles.property(Attribute::forceZ),    particles.property(Attribute::oldForceX),
+                particles.property(Attribute::oldForceY), particles.property(Attribute::oldForceZ)};
         }
 
 
+        /** Reset the per-particle force and integrate the positions with SIMD.
+         *
+         * The functor parameters are spelled out as an explicit template parameter
+         * list: nvcc 12.5 crashes (check_name_hiding_by_template_parameters) on an
+         * abbreviated SimdPtr parameter list inside a class template.
+         */
+        template <typename T_FloatType>
         struct PositionResetKernel {
-            ALPAKA_FN_ACC void operator()(auto const &acc, auto p, std::size_t numParticles, auto dt, auto globalForceX,
-                                          auto globalForceY, auto globalForceZ) const {
-                using FloatType = alpaka::GetValueType_t<ALPAKA_TYPEOF(p.forceX)>;
-                constexpr FloatType mass = FloatType{1};
-                const FloatType tt2m = dt * dt / (FloatType{2} * mass);
+            T_FloatType dt;
+            T_FloatType globalForceX;
+            T_FloatType globalForceY;
+            T_FloatType globalForceZ;
 
-                for (auto range : alpaka::onAcc::makeIdxMap(acc, alpaka::onAcc::worker::linearThreadsInGrid,
-                                                            alpaka::IdxRange{numParticles})) {
-                    static_assert(alpaka::concepts::Dim<ALPAKA_TYPEOF(range), 1u>);
-                    auto const i = range.x();
-                    FloatType const fX = p.forceX[i];
-                    FloatType const fY = p.forceY[i];
-                    FloatType const fZ = p.forceZ[i];
-                    p.oldForceX[i] = fX;
-                    p.oldForceY[i] = fY;
-                    p.oldForceZ[i] = fZ;
-                    p.forceX[i] = globalForceX;
-                    p.forceY[i] = globalForceY;
-                    p.forceZ[i] = globalForceZ;
-                    p.posX[i] += p.velX[i] * dt + fX * tt2m;
-                    p.posY[i] += p.velY[i] * dt + fY * tt2m;
-                    p.posZ[i] += p.velZ[i] * dt + fZ * tt2m;
-                }
+            template <typename T_PosX, typename T_PosY, typename T_PosZ, typename T_VelX, typename T_VelY,
+                      typename T_VelZ, typename T_ForceX, typename T_ForceY, typename T_ForceZ, typename T_OldForceX,
+                      typename T_OldForceY, typename T_OldForceZ>
+            ALPAKA_FN_ACC void operator()(T_PosX posX, T_PosY posY, T_PosZ posZ, T_VelX velX, T_VelY velY,
+                                          T_VelZ velZ, T_ForceX forceX, T_ForceY forceY, T_ForceZ forceZ,
+                                          T_OldForceX oldForceX, T_OldForceY oldForceY,
+                                          T_OldForceZ oldForceZ) const {
+                using SimdType = ALPAKA_TYPEOF(forceX.load());
+                constexpr T_FloatType mass = T_FloatType{1};
+                const T_FloatType tt2m = dt * dt / (T_FloatType{2} * mass);
+
+                auto const fX = forceX.load();
+                auto const fY = forceY.load();
+                auto const fZ = forceZ.load();
+                oldForceX = fX;
+                oldForceY = fY;
+                oldForceZ = fZ;
+                forceX = SimdType::fill(globalForceX);
+                forceY = SimdType::fill(globalForceY);
+                forceZ = SimdType::fill(globalForceZ);
+                posX = posX.load() + (velX.load() * dt + fX * tt2m);
+                posY = posY.load() + (velY.load() * dt + fY * tt2m);
+                posZ = posZ.load() + (velZ.load() * dt + fZ * tt2m);
             }
         };
 
+        /** Integrate the per-particle velocities with SIMD.
+         *
+         * The explicit parameter list mirrors PositionResetKernel's nvcc workaround.
+         */
+        template <typename T_FloatType>
         struct VelocityKernel {
-            ALPAKA_FN_ACC void operator()(auto const &acc, auto p, std::size_t numParticles, auto dt) const {
-                using FloatType = alpaka::GetValueType_t<ALPAKA_TYPEOF(p.forceX)>;
-                constexpr FloatType mass = FloatType{1};
-                const FloatType t2m = dt / (FloatType{2} * mass);
+            T_FloatType dt;
 
-                for (auto range : alpaka::onAcc::makeIdxMap(acc, alpaka::onAcc::worker::linearThreadsInGrid,
-                                                            alpaka::IdxRange{numParticles})) {
-                    static_assert(alpaka::concepts::Dim<ALPAKA_TYPEOF(range), 1u>);
-                    auto const i = range.x();
-                    p.velX[i] += (p.forceX[i] + p.oldForceX[i]) * t2m;
-                    p.velY[i] += (p.forceY[i] + p.oldForceY[i]) * t2m;
-                    p.velZ[i] += (p.forceZ[i] + p.oldForceZ[i]) * t2m;
-                }
+            template <typename T_VelX, typename T_VelY, typename T_VelZ, typename T_ForceX, typename T_ForceY,
+                      typename T_ForceZ, typename T_OldForceX, typename T_OldForceY, typename T_OldForceZ>
+            ALPAKA_FN_ACC void operator()(T_VelX velX, T_VelY velY, T_VelZ velZ, T_ForceX forceX, T_ForceY forceY,
+                                          T_ForceZ forceZ, T_OldForceX oldForceX, T_OldForceY oldForceY,
+                                          T_OldForceZ oldForceZ) const {
+                constexpr T_FloatType mass = T_FloatType{1};
+                const T_FloatType t2m = dt / (T_FloatType{2} * mass);
+
+                velX = velX.load() + (forceX.load() + oldForceX.load()) * t2m;
+                velY = velY.load() + (forceY.load() + oldForceY.load()) * t2m;
+                velZ = velZ.load() + (forceZ.load() + oldForceZ.load()) * t2m;
             }
         };
 
@@ -225,22 +242,20 @@ namespace ppb {
         _ref{particles}, size{particles.size()},
         _data(alpaka::onHost::alloc<FloatType>(device, alpaka::Vec<std::size_t, 2u>{propertyCount, size})) {
         auto host = alpaka::onHost::allocHost<FloatType>(alpaka::Vec<std::size_t, 2u>{propertyCount, size});
-        std::size_t const hostPitch = alpaka::onHost::getPitches(host)[0] / sizeof(FloatType);
-        auto *hostData = alpaka::onHost::data(host);
         for (std::size_t i = 0; i < size; ++i) {
             const auto position = particles[i].getPosition();
             const auto velocity = particles[i].getVelocity();
             const auto force = particles[i].getForce();
-            hostData[static_cast<std::size_t>(ParticleProperty::posX) * hostPitch + i] = position[0];
-            hostData[static_cast<std::size_t>(ParticleProperty::posY) * hostPitch + i] = position[1];
-            hostData[static_cast<std::size_t>(ParticleProperty::posZ) * hostPitch + i] = position[2];
-            hostData[static_cast<std::size_t>(ParticleProperty::velX) * hostPitch + i] = velocity[0];
-            hostData[static_cast<std::size_t>(ParticleProperty::velY) * hostPitch + i] = velocity[1];
-            hostData[static_cast<std::size_t>(ParticleProperty::velZ) * hostPitch + i] = velocity[2];
-            hostData[static_cast<std::size_t>(ParticleProperty::forceX) * hostPitch + i] = force[0];
-            hostData[static_cast<std::size_t>(ParticleProperty::forceY) * hostPitch + i] = force[1];
-            hostData[static_cast<std::size_t>(ParticleProperty::forceZ) * hostPitch + i] = force[2];
-            hostData[static_cast<std::size_t>(ParticleProperty::mass) * hostPitch + i] = FloatType{1};
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::posX), i}] = position[0];
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::posY), i}] = position[1];
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::posZ), i}] = position[2];
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::velX), i}] = velocity[0];
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::velY), i}] = velocity[1];
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::velZ), i}] = velocity[2];
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::forceX), i}] = force[0];
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::forceY), i}] = force[1];
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::forceZ), i}] = force[2];
+            host[alpaka::Vec{static_cast<std::size_t>(Attribute::mass), i}] = FloatType{1};
         }
         alpaka::onHost::memcpy(queue, _data, host);
         alpaka::onHost::wait(queue);
@@ -251,20 +266,18 @@ namespace ppb {
     AlpakaParticleSoA<FloatType>::toParticles(alpakaBackend::Queue const &queue) const {
         std::vector<Particle<FloatType>> out{_ref};
         auto host = alpaka::onHost::allocHost<FloatType>(alpaka::Vec<std::size_t, 2u>{propertyCount, size});
-        std::size_t const hostPitch = alpaka::onHost::getPitches(host)[0] / sizeof(FloatType);
         alpaka::onHost::memcpy(queue, host, _data);
         alpaka::onHost::wait(queue);
-        auto const *hostData = alpaka::onHost::data(host);
         for (std::size_t i = 0; i < size; ++i) {
-            out[i].setPosition({hostData[static_cast<std::size_t>(ParticleProperty::posX) * hostPitch + i],
-                                hostData[static_cast<std::size_t>(ParticleProperty::posY) * hostPitch + i],
-                                hostData[static_cast<std::size_t>(ParticleProperty::posZ) * hostPitch + i]});
-            out[i].setVelocity({hostData[static_cast<std::size_t>(ParticleProperty::velX) * hostPitch + i],
-                                hostData[static_cast<std::size_t>(ParticleProperty::velY) * hostPitch + i],
-                                hostData[static_cast<std::size_t>(ParticleProperty::velZ) * hostPitch + i]});
-            out[i].setForce({hostData[static_cast<std::size_t>(ParticleProperty::forceX) * hostPitch + i],
-                             hostData[static_cast<std::size_t>(ParticleProperty::forceY) * hostPitch + i],
-                             hostData[static_cast<std::size_t>(ParticleProperty::forceZ) * hostPitch + i]});
+            out[i].setPosition({host[alpaka::Vec{static_cast<std::size_t>(Attribute::posX), i}],
+                                host[alpaka::Vec{static_cast<std::size_t>(Attribute::posY), i}],
+                                host[alpaka::Vec{static_cast<std::size_t>(Attribute::posZ), i}]});
+            out[i].setVelocity({host[alpaka::Vec{static_cast<std::size_t>(Attribute::velX), i}],
+                                host[alpaka::Vec{static_cast<std::size_t>(Attribute::velY), i}],
+                                host[alpaka::Vec{static_cast<std::size_t>(Attribute::velZ), i}]});
+            out[i].setForce({host[alpaka::Vec{static_cast<std::size_t>(Attribute::forceX), i}],
+                             host[alpaka::Vec{static_cast<std::size_t>(Attribute::forceY), i}],
+                             host[alpaka::Vec{static_cast<std::size_t>(Attribute::forceZ), i}]});
         }
         return out;
     }
@@ -292,21 +305,35 @@ namespace ppb {
     void ImplAlpaka<FloatType>::updatePositionsAndResetForce() {
         PPB_MARKER_GPU_SCOPE(_positionsTag);
         const std::size_t n = _particles->size;
+        if (n == 0)
+            return;
         const auto dt = static_cast<FloatType>(_config.deltaT);
 
         auto views = makeParticleViews(*_particles);
-        PositionResetKernel kernel;
-        auto frameSpec = makeLinearFrameSpec(n, _device);
-        auto task = alpaka::KernelBundle{kernel,
-                                         views,
-                                         n,
-                                         dt,
-                                         static_cast<FloatType>(_config.globalForce[0]),
-                                         static_cast<FloatType>(_config.globalForce[1]),
-                                         static_cast<FloatType>(_config.globalForce[2])};
+        PositionResetKernel<FloatType> kernel{dt,
+                                              static_cast<FloatType>(_config.globalForce[0]),
+                                              static_cast<FloatType>(_config.globalForce[1]),
+                                              static_cast<FloatType>(_config.globalForce[2])};
+        auto const extents = alpaka::Vec<std::size_t, 1u>{n};
+        auto const exec = makeLinearExecutor();
 
         const auto start = std::chrono::high_resolution_clock::now();
-        _queue.enqueue(frameSpec, task);
+        alpaka::onHost::concurrent<FloatType>(_queue,
+                                              exec,
+                                              extents,
+                                              kernel,
+                                              views.posX,
+                                              views.posY,
+                                              views.posZ,
+                                              views.velX,
+                                              views.velY,
+                                              views.velZ,
+                                              views.forceX,
+                                              views.forceY,
+                                              views.forceZ,
+                                              views.oldForceX,
+                                              views.oldForceY,
+                                              views.oldForceZ);
         alpaka::onHost::wait(_queue);
         const auto end = std::chrono::high_resolution_clock::now();
         _timings.positionUpdateForceResetTime +=
@@ -317,15 +344,29 @@ namespace ppb {
     void ImplAlpaka<FloatType>::updateVelocities() {
         PPB_MARKER_GPU_SCOPE(_velocitiesTag);
         const std::size_t n = _particles->size;
+        if (n == 0)
+            return;
         const auto dt = static_cast<FloatType>(_config.deltaT);
 
         auto views = makeParticleViews(*_particles);
-        VelocityKernel kernel;
-        auto frameSpec = makeLinearFrameSpec(n, _device);
-        auto task = alpaka::KernelBundle{kernel, views, n, dt};
+        VelocityKernel<FloatType> kernel{dt};
+        auto const extents = alpaka::Vec<std::size_t, 1u>{n};
+        auto const exec = makeLinearExecutor();
 
         const auto start = std::chrono::high_resolution_clock::now();
-        _queue.enqueue(frameSpec, task);
+        alpaka::onHost::concurrent<FloatType>(_queue,
+                                              exec,
+                                              extents,
+                                              kernel,
+                                              views.velX,
+                                              views.velY,
+                                              views.velZ,
+                                              views.forceX,
+                                              views.forceY,
+                                              views.forceZ,
+                                              views.oldForceX,
+                                              views.oldForceY,
+                                              views.oldForceZ);
         alpaka::onHost::wait(_queue);
         const auto end = std::chrono::high_resolution_clock::now();
         _timings.velocityUpdateTime +=
@@ -341,13 +382,13 @@ namespace ppb {
 
         SimdForceKernel kernel;
         auto task = alpaka::KernelBundle{kernel,
-                                         _particles->property(ParticleProperty::posX),
-                                         _particles->property(ParticleProperty::posY),
-                                         _particles->property(ParticleProperty::posZ),
-                                         _particles->property(ParticleProperty::forceX),
-                                         _particles->property(ParticleProperty::forceY),
-                                         _particles->property(ParticleProperty::forceZ),
-                                         _particles->property(ParticleProperty::mass),
+                                         _particles->property(Attribute::posX),
+                                         _particles->property(Attribute::posY),
+                                         _particles->property(Attribute::posZ),
+                                         _particles->property(Attribute::forceX),
+                                         _particles->property(Attribute::forceY),
+                                         _particles->property(Attribute::forceZ),
+                                         _particles->property(Attribute::mass),
                                          n};
 
         const auto start = std::chrono::high_resolution_clock::now();

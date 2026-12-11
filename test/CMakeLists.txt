@@ -13,3 +13,7 @@ endif ()
 if (${PPB_ENABLE_PolyhedralGravity})
     add_subdirectory(polyhedralGravity)
 endif ()
+
+if (${PPB_ENABLE_VectorAddition})
+    add_subdirectory(vectorAdditon)
+endif ()
