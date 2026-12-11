@@ -5,9 +5,9 @@
  *
  * Shared Alpaka v3 bootstrap for all ppb Alpaka v3 backends.
  *
- * The device specification is selected at compile time. The executor is not
- * set explicitly; Alpaka picks the fastest executor supported by the selected
- * device at launch time. Having this in one place keeps the
+ * The device specification and executor are selected at compile time from
+ * Alpaka's enabled backend list. Host CPU is used when no accelerator backend
+ * is enabled; otherwise the first enabled accelerator backend is selected. Having this in one place keeps the
  * four backends from carrying four copies of the same selection code.
  */
 
@@ -15,28 +15,55 @@
 
 #include <cassert>
 #include <cstdint>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace ppb::alpakaBackend
 {
-#if defined(ALPAKA_CMAKE_TARGET_CUDA)
-    inline constexpr auto deviceSpec
-        = alpaka::onHost::DeviceSpec{alpaka::api::cuda, alpaka::deviceKind::nvidiaGpu};
-#elif defined(ALPAKA_CMAKE_TARGET_HIP)
-    inline constexpr auto deviceSpec
-        = alpaka::onHost::DeviceSpec{alpaka::api::hip, alpaka::deviceKind::amdGpu};
-#else
-    inline constexpr auto deviceSpec
-        = alpaka::onHost::DeviceSpec{alpaka::api::host, alpaka::deviceKind::cpu};
-#endif
+    namespace detail
+    {
+        template<typename T_Backend>
+        consteval bool isHostBackend()
+        {
+            return std::same_as<
+                decltype(alpaka::onHost::DeviceSpec{std::declval<T_Backend>()}.getApi()),
+                alpaka::api::Host>;
+        }
 
-    /** Let Alpaka choose the fastest executor supported by the selected device.
-     *
-     * On a host CPU this selects OpenMP when Alpaka was built with OpenMP and
-     * falls back to the serial executor when OpenMP is unavailable.
-     */
-    inline constexpr auto computeExec = alpaka::exec::anyExecutor;
+        template<std::size_t T_index = 0u>
+        consteval std::size_t firstNonHostBackendIndex()
+        {
+            constexpr std::size_t count = std::tuple_size_v<decltype(
+                alpaka::onHost::allBackends(
+                    alpaka::onHost::enabledDeviceSpecs,
+                    alpaka::exec::enabledExecutors))>;
+            if constexpr(T_index >= count)
+                return 0u;
+            else if constexpr(!isHostBackend<
+                                  std::tuple_element_t<
+                                      T_index,
+                                      decltype(alpaka::onHost::allBackends(
+                                          alpaka::onHost::enabledDeviceSpecs,
+                                          alpaka::exec::enabledExecutors))>>())
+                return T_index;
+            else
+                return firstNonHostBackendIndex<T_index + 1u>();
+        }
+    } // namespace detail
+
+    /** All backend combinations enabled by the build. */
+    inline constexpr auto backends = alpaka::onHost::allBackends(
+        alpaka::onHost::enabledDeviceSpecs,
+        alpaka::exec::enabledExecutors);
+
+    /** First non-host backend, or the host backend for a CPU-only build. */
+    inline constexpr auto backend = std::get<detail::firstNonHostBackendIndex()>(backends);
+
+    /** Device specification and executor selected at compile time from the backend list. */
+    inline constexpr auto deviceSpec = alpaka::onHost::DeviceSpec{backend};
+    inline constexpr auto computeExec = alpaka::getExecutor(backend);
 
     /** Create the first device matching the compile-time selected specification. */
     inline auto makeDevice()
