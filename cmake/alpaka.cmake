@@ -61,9 +61,12 @@ elseif(PPB_SYCL_Offload_Target)
 else()
     set(alpaka_HOST_Cpu ON CACHE BOOL "" FORCE)
     # CPU builds use the OpenMP block executor, matching the existing CPU
-    # benchmark configuration. Serial remains a fallback if OpenMP is absent.
+    # benchmark configuration. The serial executor is enabled as well because the
+    # O(N) kernels of the n-body benchmark are faster without an OpenMP team for
+    # small particle counts.
     set(alpaka_DEP_OMP ON CACHE BOOL "" FORCE)
     set(alpaka_EXEC_CpuOmpBlocks ON CACHE BOOL "" FORCE)
+    set(alpaka_EXEC_CpuSerial ON CACHE BOOL "" FORCE)
 endif()
 
 set(PPB_ALPAKA_SOURCE_DIR "" CACHE PATH

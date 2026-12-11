@@ -27,6 +27,21 @@ namespace ppb {
                                              IdxVec{static_cast<std::size_t>(frameExtent)}, alpakaBackend::computeExec};
         }
 
+        /** Frame specification for the O(N) position and velocity updates.
+         *
+         * A host OpenMP team costs more than the update itself for the small and
+         * medium particle counts in this benchmark. Run the linear updates with the
+         * serial executor on the host; the O(N^2) force kernel keeps the parallel
+         * frame specification.
+         */
+        inline auto makeLinearFrameSpec(std::size_t n, alpakaBackend::Device &device) {
+            using Exec = ALPAKA_TYPEOF(alpakaBackend::computeExec);
+            if constexpr (std::same_as<Exec, alpaka::exec::CpuOmpBlocks>)
+                return alpaka::onHost::FrameSpec{IdxVec{1}, IdxVec{1}, alpaka::exec::cpuSerial};
+            else
+                return makeFrameSpec(n, device);
+        }
+
         template <typename T_View>
         struct ParticleViews {
             T_View posX;
@@ -281,7 +296,7 @@ namespace ppb {
 
         auto views = makeParticleViews(*_particles);
         PositionResetKernel kernel;
-        auto frameSpec = makeFrameSpec(n, _device);
+        auto frameSpec = makeLinearFrameSpec(n, _device);
         auto task = alpaka::KernelBundle{kernel,
                                          views,
                                          n,
@@ -306,7 +321,7 @@ namespace ppb {
 
         auto views = makeParticleViews(*_particles);
         VelocityKernel kernel;
-        auto frameSpec = makeFrameSpec(n, _device);
+        auto frameSpec = makeLinearFrameSpec(n, _device);
         auto task = alpaka::KernelBundle{kernel, views, n, dt};
 
         const auto start = std::chrono::high_resolution_clock::now();
