@@ -18,25 +18,19 @@ namespace ppb {
     template <typename FloatType>
     struct AlpakaParticleSoA {
         using float_type = FloatType;
-        using Buffer = decltype(alpaka::onHost::alloc<FloatType>(std::declval<alpakaBackend::Device const &>(),
-                                                                 std::declval<AlpakaIdxVec const &>()));
+        using Buffer2D = decltype(alpaka::onHost::alloc<FloatType>(
+            std::declval<alpakaBackend::Device const &>(), std::declval<alpaka::Vec<std::size_t, 2u> const &>()));
+        static constexpr std::size_t propertyCount = 13u;
 
         const std::vector<Particle<FloatType>> &_ref;
         std::size_t size;
+        Buffer2D _data;
 
-        Buffer posX;
-        Buffer posY;
-        Buffer posZ;
-        Buffer velX;
-        Buffer velY;
-        Buffer velZ;
-        Buffer forceX;
-        Buffer forceY;
-        Buffer forceZ;
-        Buffer oldForceX;
-        Buffer oldForceY;
-        Buffer oldForceZ;
-        Buffer mass;
+        auto property(std::size_t index) {
+            std::size_t const pitch = alpaka::onHost::getPitches(_data)[0] / sizeof(FloatType);
+            auto *ptr = alpaka::onHost::data(_data) + index * pitch;
+            return alpaka::makeView(alpaka::getApi(_data), ptr, AlpakaIdxVec{size}, alpaka::getAlignment(_data));
+        }
 
         AlpakaParticleSoA(const std::vector<Particle<FloatType>> &particles, alpakaBackend::Device const &device,
                           alpakaBackend::Queue const &queue);

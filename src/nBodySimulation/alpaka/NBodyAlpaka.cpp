@@ -44,13 +44,11 @@ namespace ppb {
         };
 
         inline auto makeParticleViews(auto &&particles) {
-            using View = decltype(alpaka::makeView(particles.posX));
-            return ParticleViews<View>{alpaka::makeView(particles.posX),      alpaka::makeView(particles.posY),
-                                       alpaka::makeView(particles.posZ),      alpaka::makeView(particles.velX),
-                                       alpaka::makeView(particles.velY),      alpaka::makeView(particles.velZ),
-                                       alpaka::makeView(particles.forceX),    alpaka::makeView(particles.forceY),
-                                       alpaka::makeView(particles.forceZ),    alpaka::makeView(particles.oldForceX),
-                                       alpaka::makeView(particles.oldForceY), alpaka::makeView(particles.oldForceZ)};
+            using View = decltype(particles.property(0u));
+            return ParticleViews<View>{particles.property(0u), particles.property(1u),  particles.property(2u),
+                                       particles.property(3u), particles.property(4u),  particles.property(5u),
+                                       particles.property(6u), particles.property(7u),  particles.property(8u),
+                                       particles.property(9u), particles.property(10u), particles.property(11u)};
         }
 
 
@@ -206,51 +204,27 @@ namespace ppb {
     AlpakaParticleSoA<FloatType>::AlpakaParticleSoA(const std::vector<Particle<FloatType>> &particles,
                                                     alpakaBackend::Device const &device,
                                                     alpakaBackend::Queue const &queue) :
-        _ref{particles}, size{particles.size()}, posX{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        posY{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        posZ{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        velX{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        velY{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        velZ{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        forceX{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        forceY{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        forceZ{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        oldForceX{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        oldForceY{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        oldForceZ{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})},
-        mass{alpaka::onHost::alloc<FloatType>(device, IdxVec{size})} {
-        std::vector<FloatType> hPosX(size), hPosY(size), hPosZ(size);
-        std::vector<FloatType> hVelX(size), hVelY(size), hVelZ(size);
-        std::vector<FloatType> hForceX(size), hForceY(size), hForceZ(size);
-        std::vector<FloatType> hMass(size, FloatType{1});
+        _ref{particles}, size{particles.size()},
+        _data(alpaka::onHost::alloc<FloatType>(device, alpaka::Vec<std::size_t, 2u>{propertyCount, size})) {
+        auto host = alpaka::onHost::allocHost<FloatType>(alpaka::Vec<std::size_t, 2u>{propertyCount, size});
+        std::size_t const hostPitch = alpaka::onHost::getPitches(host)[0] / sizeof(FloatType);
+        auto *hostData = alpaka::onHost::data(host);
         for (std::size_t i = 0; i < size; ++i) {
             const auto position = particles[i].getPosition();
             const auto velocity = particles[i].getVelocity();
             const auto force = particles[i].getForce();
-            hPosX[i] = position[0];
-            hPosY[i] = position[1];
-            hPosZ[i] = position[2];
-            hVelX[i] = velocity[0];
-            hVelY[i] = velocity[1];
-            hVelZ[i] = velocity[2];
-            hForceX[i] = force[0];
-            hForceY[i] = force[1];
-            hForceZ[i] = force[2];
+            hostData[0u * hostPitch + i] = position[0];
+            hostData[1u * hostPitch + i] = position[1];
+            hostData[2u * hostPitch + i] = position[2];
+            hostData[3u * hostPitch + i] = velocity[0];
+            hostData[4u * hostPitch + i] = velocity[1];
+            hostData[5u * hostPitch + i] = velocity[2];
+            hostData[6u * hostPitch + i] = force[0];
+            hostData[7u * hostPitch + i] = force[1];
+            hostData[8u * hostPitch + i] = force[2];
+            hostData[12u * hostPitch + i] = FloatType{1};
         }
-
-        alpaka::onHost::memcpy(queue, posX, hPosX);
-        alpaka::onHost::memcpy(queue, posY, hPosY);
-        alpaka::onHost::memcpy(queue, posZ, hPosZ);
-        alpaka::onHost::memcpy(queue, velX, hVelX);
-        alpaka::onHost::memcpy(queue, velY, hVelY);
-        alpaka::onHost::memcpy(queue, velZ, hVelZ);
-        alpaka::onHost::memcpy(queue, forceX, hForceX);
-        alpaka::onHost::memcpy(queue, forceY, hForceY);
-        alpaka::onHost::memcpy(queue, forceZ, hForceZ);
-        alpaka::onHost::memcpy(queue, mass, hMass);
-        alpaka::onHost::memset(queue, oldForceX, uint8_t{0});
-        alpaka::onHost::memset(queue, oldForceY, uint8_t{0});
-        alpaka::onHost::memset(queue, oldForceZ, uint8_t{0});
+        alpaka::onHost::memcpy(queue, _data, host);
         alpaka::onHost::wait(queue);
     }
 
@@ -258,25 +232,17 @@ namespace ppb {
     std::vector<Particle<FloatType>>
     AlpakaParticleSoA<FloatType>::toParticles(alpakaBackend::Queue const &queue) const {
         std::vector<Particle<FloatType>> out{_ref};
-
-        std::vector<FloatType> hPosX(size), hPosY(size), hPosZ(size);
-        std::vector<FloatType> hVelX(size), hVelY(size), hVelZ(size);
-        std::vector<FloatType> hForceX(size), hForceY(size), hForceZ(size);
-        alpaka::onHost::memcpy(queue, hPosX, posX);
-        alpaka::onHost::memcpy(queue, hPosY, posY);
-        alpaka::onHost::memcpy(queue, hPosZ, posZ);
-        alpaka::onHost::memcpy(queue, hVelX, velX);
-        alpaka::onHost::memcpy(queue, hVelY, velY);
-        alpaka::onHost::memcpy(queue, hVelZ, velZ);
-        alpaka::onHost::memcpy(queue, hForceX, forceX);
-        alpaka::onHost::memcpy(queue, hForceY, forceY);
-        alpaka::onHost::memcpy(queue, hForceZ, forceZ);
+        auto host = alpaka::onHost::allocHost<FloatType>(alpaka::Vec<std::size_t, 2u>{propertyCount, size});
+        std::size_t const hostPitch = alpaka::onHost::getPitches(host)[0] / sizeof(FloatType);
+        alpaka::onHost::memcpy(queue, host, _data);
         alpaka::onHost::wait(queue);
-
+        auto const *hostData = alpaka::onHost::data(host);
         for (std::size_t i = 0; i < size; ++i) {
-            out[i].setPosition({hPosX[i], hPosY[i], hPosZ[i]});
-            out[i].setVelocity({hVelX[i], hVelY[i], hVelZ[i]});
-            out[i].setForce({hForceX[i], hForceY[i], hForceZ[i]});
+            out[i].setPosition(
+                {hostData[0u * hostPitch + i], hostData[1u * hostPitch + i], hostData[2u * hostPitch + i]});
+            out[i].setVelocity(
+                {hostData[3u * hostPitch + i], hostData[4u * hostPitch + i], hostData[5u * hostPitch + i]});
+            out[i].setForce({hostData[6u * hostPitch + i], hostData[7u * hostPitch + i], hostData[8u * hostPitch + i]});
         }
         return out;
     }
@@ -353,13 +319,13 @@ namespace ppb {
 
         SimdForceKernel kernel;
         auto task = alpaka::KernelBundle{kernel,
-                                         _particles->posX,
-                                         _particles->posY,
-                                         _particles->posZ,
-                                         _particles->forceX,
-                                         _particles->forceY,
-                                         _particles->forceZ,
-                                         _particles->mass,
+                                         _particles->property(0u),
+                                         _particles->property(1u),
+                                         _particles->property(2u),
+                                         _particles->property(6u),
+                                         _particles->property(7u),
+                                         _particles->property(8u),
+                                         _particles->property(12u),
                                          n};
 
         const auto start = std::chrono::high_resolution_clock::now();
