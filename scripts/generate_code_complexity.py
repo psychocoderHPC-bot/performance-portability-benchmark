@@ -228,7 +228,6 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
     ))
     entries.append(impl(
         "NBody", "Alpaka3[SimdAlgo]", "alpaka",
-        "nBodySimulation/alpaka3/Impl_Alpaka3.cpp",
         "nBodySimulation/alpaka3/Impl_Alpaka3.h",
         "nBodySimulation/alpaka3/Impl_Alpaka3Simd.cpp",
         "nBodySimulation/alpaka3/Impl_Alpaka3Simd.h",
