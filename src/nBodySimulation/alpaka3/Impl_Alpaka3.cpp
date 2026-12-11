@@ -49,18 +49,18 @@ namespace ppb
             T_View oldForceZ;
         };
 
-        template<typename FloatType, typename T_View>
         struct PositionResetKernel
         {
             ALPAKA_FN_ACC void operator()(
                 auto const& acc,
-                ParticleViews<T_View> p,
+                auto p,
                 std::size_t numParticles,
-                FloatType dt,
-                FloatType globalForceX,
-                FloatType globalForceY,
-                FloatType globalForceZ) const
+                auto dt,
+                auto globalForceX,
+                auto globalForceY,
+                auto globalForceZ) const
             {
+                using FloatType = alpaka::GetValueType_t<ALPAKA_TYPEOF(p.forceX)>;
                 constexpr FloatType mass = FloatType{1};
                 const FloatType tt2m = dt * dt / (FloatType{2} * mass);
 
@@ -87,15 +87,15 @@ namespace ppb
             }
         };
 
-        template<typename FloatType, typename T_View>
         struct VelocityKernel
         {
             ALPAKA_FN_ACC void operator()(
                 auto const& acc,
-                ParticleViews<T_View> p,
+                auto p,
                 std::size_t numParticles,
-                FloatType dt) const
+                auto dt) const
             {
+                using FloatType = alpaka::GetValueType_t<ALPAKA_TYPEOF(p.forceX)>;
                 constexpr FloatType mass = FloatType{1};
                 const FloatType t2m = dt / (FloatType{2} * mass);
 
@@ -113,14 +113,14 @@ namespace ppb
             }
         };
 
-        template<typename FloatType, typename T_View>
         struct NativeForceKernel
         {
             ALPAKA_FN_ACC void operator()(
                 auto const& acc,
-                ParticleViews<T_View> p,
+                auto p,
                 std::size_t numParticles) const
             {
+                using FloatType = alpaka::GetValueType_t<ALPAKA_TYPEOF(p.forceX)>;
                 constexpr FloatType sigmaSrc = FloatType{1};
                 constexpr FloatType epsilonSrc = FloatType{1};
                 constexpr FloatType sigma = (sigmaSrc + sigmaSrc) * FloatType{0.5};
@@ -312,7 +312,7 @@ namespace ppb
             alpaka::makeView(_particles->oldForceX),
             alpaka::makeView(_particles->oldForceY),
             alpaka::makeView(_particles->oldForceZ)};
-        PositionResetKernel<FloatType, View> kernel;
+        PositionResetKernel kernel;
         auto frameSpec = makeFrameSpec<FloatType>(n, _device);
         auto task = alpaka::KernelBundle{
             kernel,
@@ -352,7 +352,7 @@ namespace ppb
             alpaka::makeView(_particles->oldForceX),
             alpaka::makeView(_particles->oldForceY),
             alpaka::makeView(_particles->oldForceZ)};
-        VelocityKernel<FloatType, View> kernel;
+        VelocityKernel kernel;
         auto frameSpec = makeFrameSpec<FloatType>(n, _device);
         auto task = alpaka::KernelBundle{
             kernel,
@@ -388,7 +388,7 @@ namespace ppb
             alpaka::makeView(_particles->oldForceX),
             alpaka::makeView(_particles->oldForceY),
             alpaka::makeView(_particles->oldForceZ)};
-        NativeForceKernel<FloatType, View> kernel;
+        NativeForceKernel kernel;
         auto frameSpec = makeFrameSpec<FloatType>(n, _device);
         auto task = alpaka::KernelBundle{
             kernel,

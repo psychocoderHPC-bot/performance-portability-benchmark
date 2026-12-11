@@ -50,39 +50,31 @@ namespace
      * Precomputes the plane unit normals, the only per-face geometry that is cached
      * rather than recomputed for every evaluation point.
      */
-    template<typename T_VertexView, typename T_FaceView>
-    struct InitFunctor
+    ALPAKA_FN_ACC inline Array3 faceNormal(auto const& vertices, auto const& faces, Idx i)
     {
-        T_VertexView vertices;
-        T_FaceView faces;
-
-        ALPAKA_FN_ACC Array3 operator()(const Idx i) const
-        {
-            const Array3Triplet face = {
-                vertices[faces[i][0]],
-                vertices[faces[i][1]],
-                vertices[faces[i][2]]};
-
-            return normalAlpaka(face[1] - face[0], face[2] - face[1]);
-        }
-    };
+        const Array3Triplet face = {
+            vertices[faces[i][0]],
+            vertices[faces[i][1]],
+            vertices[faces[i][2]]};
+        return normalAlpaka(face[1] - face[0], face[2] - face[1]);
+    }
 
     /** Compute one plane normal per face without an index buffer. */
-    template<typename T_VertexView, typename T_FaceView>
     struct NormalKernel
     {
-        T_VertexView vertices;
-        T_FaceView faces;
-
-        ALPAKA_FN_ACC void operator()(auto const& acc, auto normals, Idx numFaces) const
+        ALPAKA_FN_ACC void operator()(
+            auto const& acc,
+            auto vertices,
+            auto faces,
+            auto normals,
+            Idx numFaces) const
         {
             using namespace alpaka;
-            InitFunctor<T_VertexView, T_FaceView> init{vertices, faces};
             for(auto idx : onAcc::makeIdxMap(
                     acc,
                     onAcc::worker::linearThreadsInGrid,
                     IdxRange{numFaces}))
-                normals[idx.x()] = init(idx.x());
+                normals[idx.x()] = faceNormal(vertices, faces, idx.x());
         }
     };
 
@@ -396,16 +388,17 @@ namespace
             PPB_MARKER_GPU_SCOPE("init");
             const Idx num_faces = _faces.size();
 
-            using VertexView = decltype(alpaka::makeView(_verticesM));
-            using FaceView = decltype(alpaka::makeView(_facesM));
-            NormalKernel<VertexView, FaceView> normalKernel{
-                alpaka::makeView(_verticesM),
-                alpaka::makeView(_facesM)};
+            NormalKernel normalKernel;
             IdxVec const extent{num_faces};
             auto frameSpec = alpaka::onHost::getFrameSpec(_device, ppb::alpaka3::computeExec, extent);
             _queue.enqueue(
                 frameSpec,
-                alpaka::KernelBundle{normalKernel, _normals_d, num_faces});
+                alpaka::KernelBundle{
+                    normalKernel,
+                    alpaka::makeView(_verticesM),
+                    alpaka::makeView(_facesM),
+                    _normals_d,
+                    num_faces});
             alpaka::onHost::wait(_queue);
 
             _initialized = true;

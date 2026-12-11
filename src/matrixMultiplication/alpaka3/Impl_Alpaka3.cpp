@@ -26,16 +26,16 @@ namespace ppb
          * The views use x = column and y = row because Alpaka keeps the last index
          * dimension contiguous, which is the row for the column-major data.
          */
-        template<typename FloatType, typename T_AView, typename T_BView, typename T_CView>
         struct MatMulKernel
         {
             ALPAKA_FN_ACC void operator()(
                 auto const& acc,
-                T_AView const A,
-                T_BView const B,
-                T_CView C) const
+                alpaka::concepts::IMdSpan auto const A,
+                alpaka::concepts::IMdSpan auto const B,
+                alpaka::concepts::IMdSpan auto C) const
             {
                 using namespace alpaka;
+                using FloatType = alpaka::GetValueType_t<ALPAKA_TYPEOF(C)>;
 
                 // The pinned Alpaka v3 version does not expose acc[frame::extent].
                 // The frame extent is the compile-time tile size used by the host.
@@ -141,10 +141,7 @@ namespace ppb
 
         auto launch = [&](auto const& A, auto const& B, auto C) -> double
         {
-            using AView = std::remove_cvref_t<decltype(alpaka::makeView(A))>;
-            using BView = std::remove_cvref_t<decltype(alpaka::makeView(B))>;
-            using CView = std::remove_cvref_t<decltype(alpaka::makeView(C))>;
-            MatMulKernel<FloatType, AView, BView, CView> kernel;
+            MatMulKernel kernel;
 
             auto const frameExtent = tileExtent;
             alpaka::Vec<std::uint32_t, 2u> const frameCount = alpaka::pCast<std::uint32_t>(

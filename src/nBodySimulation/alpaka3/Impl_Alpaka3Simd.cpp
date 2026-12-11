@@ -29,7 +29,6 @@ namespace ppb
                 alpaka3::computeExec};
         }
 
-        template<typename FloatType>
         struct SimdForceKernel
         {
             ALPAKA_FN_ACC void operator()(
@@ -43,6 +42,7 @@ namespace ppb
                 alpaka::concepts::IMdSpan auto mass,
                 std::size_t numParticles) const
             {
+                using FloatType = alpaka::GetValueType_t<ALPAKA_TYPEOF(forceX)>;
                 constexpr FloatType sigmaSrc = FloatType{1};
                 constexpr FloatType epsilonSrc = FloatType{1};
                 const FloatType epsilon24 = alpaka::math::sqrt(epsilonSrc * epsilonSrc) * FloatType{24};
@@ -131,7 +131,7 @@ namespace ppb
 
         auto frameSpec = makeFrameSpec<FloatType>(n, this->_device);
 
-        SimdForceKernel<FloatType> kernel;
+        SimdForceKernel kernel;
         auto task = alpaka::KernelBundle{
             kernel,
             this->_particles->posX,
