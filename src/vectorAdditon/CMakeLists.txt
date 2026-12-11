@@ -50,10 +50,6 @@ if (${PPB_ENABLE_Metal})
     add_subdirectory(metal)
 endif ()
 
-if (${PPB_ENABLE_Alpaka})
-    add_subdirectory(alpaka)
-endif ()
-
 if (${PPB_ENABLE_Vulkan})
     add_subdirectory(vulkan)
 endif ()
@@ -63,3 +59,7 @@ if (${PPB_ENABLE_Slang_Vulkan} OR ${PPB_ENABLE_Slang_Cuda})
 endif ()
 
 add_subdirectory(cpp)
+
+if (${PPB_ENABLE_Alpaka})
+    add_subdirectory(alpaka)
+endif()

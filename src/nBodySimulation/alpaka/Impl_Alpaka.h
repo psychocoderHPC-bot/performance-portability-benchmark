@@ -1,102 +1,91 @@
 #pragma once
-#include <vector>
+
 #include <array>
-#include <utility>
 #include <optional>
-#include "alpaka/alpaka.hpp"
-#include "alpaka/example/ExecuteForEachAccTag.hpp"
-#include "alpaka/example/ExampleDefaultAcc.hpp"
+#include <utility>
+#include <vector>
+
+#include <alpaka/alpaka.hpp>
+
+#include "common/alpaka/Runtime.h"
 #include "nBodySimulation/NBodySimulation.h"
 #include "nBodySimulation/Particle.h"
 
-
 namespace ppb {
+    using AlpakaIdxVec = alpaka::Vec<std::size_t, 1u>;
 
-    /** Dimensionality of the Problem */
-    using Dim = alpaka::DimInt<1u>;
-    /** The Integer Type used for indexing and sizes **/
-    using Idx = std::size_t;
-    /** The Host Backend, Serial CPU **/
-    using Host = alpaka::DevCpu;
-    /** Defines the Compute Backend/ Device to use; We chose the first one which is enabled; CUDA/ HIP devices have precedence in this "ExampleDefault" List **/
-    using Acc = alpaka::ExampleDefaultAcc<Dim, Idx>;
-    /** Defines the Runtime of the chosen Accelerator, i.e. CUDA, the software layer **/
-    using Platform = alpaka::Platform<Acc>;
-    /** Defines the actual physical device, i.e. RTX 2080 **/
-    using Device = alpaka::Dev<Platform>;
-    /** The Compute Pipline for the Accelerator Device **/
-    using Queue = alpaka::Queue<Device, alpaka::Blocking>;
-
-    template <typename FloatType>
-    class AlpakaParticleSoA {
-        const std::vector<Particle<FloatType>> &_ref;
-
-    public:
-        using float_type = FloatType;
-        using BufHost2D = alpaka::Buf<Host, float_type, Dim, Idx>;
-        using BufAcc2D = alpaka::Buf<Device, float_type, Dim, Idx>;
-
-        alpaka::Vec<Dim, Idx> extent;
-        BufAcc2D positions;
-        BufAcc2D velocities;
-        BufAcc2D forces;
-        BufAcc2D oldForces;
-
-        BufHost2D positionsHost;
-        BufHost2D velocitiesHost;
-        BufHost2D forcesHost;
-
-        AlpakaParticleSoA(const std::vector<Particle<FloatType>> &ref, Host &host, Device &device, Queue &queue);
-        std::vector<Particle<FloatType>> toParticles(Queue &queue);
+    enum class ParticleProperty : std::size_t {
+        posX,
+        posY,
+        posZ,
+        velX,
+        velY,
+        velZ,
+        forceX,
+        forceY,
+        forceZ,
+        oldForceX,
+        oldForceY,
+        oldForceZ,
+        mass,
+        count
     };
 
-    template<typename FloatType>
+    /** Structure-of-arrays storage for the particles on host and device. */
+    template <typename FloatType>
+    struct AlpakaParticleSoA {
+        using float_type = FloatType;
+        using Buffer2D = decltype(alpaka::onHost::alloc<FloatType>(
+            std::declval<alpakaBackend::Device const &>(), std::declval<alpaka::Vec<std::size_t, 2u> const &>()));
+        static constexpr std::size_t propertyCount = static_cast<std::size_t>(ParticleProperty::count);
+
+        const std::vector<Particle<FloatType>> &_ref;
+        std::size_t size;
+        Buffer2D _data;
+
+        auto property(ParticleProperty property) {
+            std::size_t const pitch = alpaka::onHost::getPitches(_data)[0] / sizeof(FloatType);
+            auto *ptr = alpaka::onHost::data(_data) + static_cast<std::size_t>(property) * pitch;
+            return alpaka::makeView(alpaka::getApi(_data), ptr, AlpakaIdxVec{size}, alpaka::getAlignment(_data));
+        }
+
+        AlpakaParticleSoA(const std::vector<Particle<FloatType>> &particles, alpakaBackend::Device const &device,
+                          alpakaBackend::Queue const &queue);
+
+        std::vector<Particle<FloatType>> toParticles(alpakaBackend::Queue const &queue) const;
+    };
+
+    /** Alpaka v3 n-body implementation using velocity Verlet and a Lennard-Jones force.
+     *
+     * The force loop is the SIMD transform-reduce implementation. There is no
+     * separate scalar n-body backend.
+     */
+    template <typename FloatType>
     class ImplAlpaka {
+    protected:
+        alpakaBackend::Device _device;
+        alpakaBackend::Queue _queue;
+
         ParticleSimulationConfig<FloatType> _config;
         ParticleSimulationTimings _timings;
         std::optional<AlpakaParticleSoA<FloatType>> _particles{std::nullopt};
 
+        const char *_positionsTag{"positions"};
+        const char *_velocitiesTag{"velocities"};
+        const char *_forcesTag{"forces"};
+
     public:
         using float_type = FloatType;
 
-        /** The CPU/ Host **/
-        Host host;
-        /** The actual device chosen by ID, using the runtime, i.e. CUDA_DEVICE 0, 1, ... **/
-        Device device;
-        /** The compute pipeline for the chosen device **/
-        Queue queue;
-
-        /**
-         * Constructs the simulation implementation.
-         * @param config Simulation configuration with all necessary simulation parameters.
-         */
         explicit ImplAlpaka(const ParticleSimulationConfig<FloatType> &config);
 
-        /**
-         * Runs the simulation for the configured total simulation time, performing position, force,
-         * and velocity updates for each step using the velocity Verlet scheme.
-         *
-         * @param particles Initial vector of particles to simulate (input is not modified).
-         * @return std::vector<Particle<FloatType>> Final state of all particles after the simulation.
-         */
-        std::pair<std::vector<Particle<FloatType>>, ParticleSimulationTimings> simulate(const std::vector<Particle<FloatType>> &particles);
+        std::pair<std::vector<Particle<FloatType>>, ParticleSimulationTimings>
+        simulate(const std::vector<Particle<FloatType>> &particles);
 
-        /**
-         * Updates positions of all particles using velocity Verlet integration and resets their forces
-         * with the configured global force.
-         */
         void updatePositionsAndResetForce();
 
-        /**
-         * Updates velocities of all particles using the forces computed before and after the integration step.
-         */
         void updateVelocities();
 
-        /**
-         * Computes the inter-particle forces for all particles using the Lennard-Jones potential.
-         */
         void computeForces();
-
     };
-
-    };
+} // namespace ppb

@@ -1,7 +1,9 @@
 #include "common/Profiling.h"
+
 #include <benchmark/benchmark.h>
-#include "Impl_Alpaka.h"
+
 #include "nBodySimulation/NBodySimulation.h"
+#include "nBodySimulation/alpaka/Impl_Alpaka.h"
 
 BENCHMARK(ppb::NBodySimulation<ppb::ImplAlpaka<ppb::NBodyBenchmarkConf::float_type>>::benchmark)
     ->Name("NBody")
@@ -9,7 +11,7 @@ BENCHMARK(ppb::NBodySimulation<ppb::ImplAlpaka<ppb::NBodyBenchmarkConf::float_ty
     ->Range(ppb::NBodyBenchmarkConf::MIN_SIZE, ppb::NBodyBenchmarkConf::MAX_SIZE)
     ->Complexity();
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
     ppb::NBodyBenchmarkConf::addContext("Alpaka");
     benchmark::MaybeReenterWithoutASLR(argc, argv);
     ppb::profiling::initialize(&argc, argv);
