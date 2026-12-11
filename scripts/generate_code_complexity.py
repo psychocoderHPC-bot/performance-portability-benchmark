@@ -113,6 +113,11 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
     )
     for framework, dialect, directory in vector_single:
         entries.append(impl("VecAdd", framework, dialect, *files_below(source, f"vectorAdditon/{directory}")))
+    entries.append(impl(
+        "VecAdd", "Alpaka3", "alpaka",
+        *files_below(source, "vectorAdditon/alpaka3"),
+        "common/alpaka3/Runtime.h",
+    ))
     vector_cuda_header = "vectorAdditon/cuda/Implementations.cuh"
     entries.extend(
         (
@@ -152,6 +157,11 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
         if framework == "Boost":
             sources.append("matrixMultiplication/opencl/MatrixMultiplication.cl")
         entries.append(impl("MatrixMultiplication", framework, dialect, *sources))
+    entries.append(impl(
+        "MatrixMultiplication", "Alpaka3", "alpaka",
+        *files_below(source, "matrixMultiplication/alpaka3"),
+        "common/alpaka3/Runtime.h",
+    ))
     entries.extend(
         (
             impl("MatrixMultiplication", "AdaptiveCpp[Naive]", "sycl", "matrixMultiplication/acpp/Impl_AdaptiveCpp.cpp", "matrixMultiplication/acpp/Impl_AdaptiveCpp.h"),
@@ -210,6 +220,11 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
         if framework == "Boost":
             sources.append("nBodySimulation/opencl/ForceKernel.cl")
         entries.append(impl("NBody", framework, dialect, *sources))
+    entries.append(impl(
+        "NBody", "Alpaka3", "alpaka",
+        *files_below(source, "nBodySimulation/alpaka3"),
+        "common/alpaka3/Runtime.h",
+    ))
     kokkos_base = (
         "nBodySimulation/kokkos/Impl_Kokkos.cpp",
         "nBodySimulation/kokkos/Impl_Kokkos.h",
@@ -263,6 +278,11 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
         if framework == "Boost":
             sources.extend(files_below(source, "polyhedralGravity/opencl/kernel"))
         entries.append(impl("PolyhedralGravity", framework, dialect, *sources))
+    entries.append(impl(
+        "PolyhedralGravity", "Alpaka3", "alpaka",
+        *files_below(source, "polyhedralGravity/alpaka3"),
+        "common/alpaka3/Runtime.h",
+    ))
     entries.extend(
         (
             impl(
