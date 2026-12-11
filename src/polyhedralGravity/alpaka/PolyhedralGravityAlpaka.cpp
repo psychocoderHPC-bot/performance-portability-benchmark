@@ -3,10 +3,9 @@
 
 #include <alpaka/alpaka.hpp>
 
-#include <chrono>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -17,18 +16,6 @@
 namespace {
     using Idx = std::size_t;
     using IdxVec = alpaka::Vec<Idx, 1u>;
-
-    template <typename T_VertexMirror, typename T_FaceMirror, typename T_Normals, typename T_PartialsD,
-              typename T_PartialsH>
-    struct GravityStorage {
-        T_VertexMirror verticesM;
-        T_FaceMirror facesM;
-        T_Normals normals;
-        T_PartialsD partialsD;
-        T_PartialsH partialsH;
-        Idx evaluationBlockCount;
-        uint32_t evaluationDynSharedMemBytes;
-    };
 
     /** Euclidean norm using the Alpaka device math implementation. */
     ALPAKA_FN_ACC inline FloatType euclideanNormAlpaka(const Array3 &a) { return alpaka::math::sqrt(dot(a, a)); }
@@ -48,12 +35,42 @@ namespace {
         return normalAlpaka(face[1] - face[0], face[2] - face[1]);
     }
 
+    /** Linear index of the calling thread across the whole grid. */
+    ALPAKA_FN_ACC inline Idx globalThreadIdx(auto const &acc) {
+        using namespace alpaka;
+        auto const threadCount = static_cast<Idx>(acc[layer::thread].count().product());
+        auto const blockIdx = static_cast<Idx>(linearize(acc[layer::block].count(), acc[layer::block].idx()));
+        auto const threadIdx = static_cast<Idx>(linearize(acc[layer::thread].count(), acc[layer::thread].idx()));
+        return blockIdx * threadCount + threadIdx;
+    }
+
+    /** Number of threads in the whole grid. */
+    ALPAKA_FN_ACC inline Idx globalThreadCount(auto const &acc) {
+        using namespace alpaka;
+        return static_cast<Idx>(acc[layer::block].count().product()) *
+            static_cast<Idx>(acc[layer::thread].count().product());
+    }
+
+    struct FaceRange {
+        Idx begin;
+        Idx end;
+    };
+
+    /** Contiguous slice of the face range handled by the calling thread. */
+    ALPAKA_FN_ACC inline FaceRange threadFaceRange(auto const &acc, Idx numFaces) {
+        Idx const thread = globalThreadIdx(acc);
+        Idx const threadCount = globalThreadCount(acc);
+        Idx const chunk = (numFaces + threadCount - 1) / threadCount;
+        Idx const begin = thread * chunk;
+        return {begin, begin + chunk < numFaces ? begin + chunk : numFaces};
+    }
+
     /** Compute one plane normal per face without an index buffer. */
     struct NormalKernel {
         ALPAKA_FN_ACC void operator()(auto const &acc, auto vertices, auto faces, auto normals, Idx numFaces) const {
-            using namespace alpaka;
-            for (auto idx : onAcc::makeIdxMap(acc, onAcc::worker::linearThreadsInGrid, IdxRange{numFaces}))
-                normals[idx.x()] = faceNormal(vertices, faces, idx.x());
+            FaceRange const range = threadFaceRange(acc, numFaces);
+            for (Idx i = range.begin; i < range.end; ++i)
+                normals[i] = faceNormal(vertices, faces, i);
         }
     };
 
@@ -70,7 +87,7 @@ namespace {
         FloatType p2;
         FloatType p3;
 
-        ALPAKA_FN_ACC GravityModelResult operator()(const Idx i) const {
+        ALPAKA_FN_ACC void accumulate(GravityModelResult &result, const Idx i) const {
             const Array3 point{p1, p2, p3};
 
             const Array3Triplet face = {vertices[faces[i][0]] - point, vertices[faces[i][1]] - point,
@@ -231,25 +248,42 @@ namespace {
             const Array3 second = reorderedNp * reorderedSubSum;
             // endregion
 
-            // region 7. Step: Store the per-face contribution (prefix applied on the host)
-            return GravityModelResult{planeNormalOrientation * planeDistance * planeSumPotentialAcceleration,
-                                      planeUnitNormal * planeSumPotentialAcceleration, concat(first, second)};
+            // region 7. Step: Accumulate the per-face contribution (prefix applied on the host)
+            result.potential += planeNormalOrientation * planeDistance * planeSumPotentialAcceleration;
+            result.acceleration = result.acceleration + planeUnitNormal * planeSumPotentialAcceleration;
+            result.gradiometricTensor = result.gradiometricTensor + concat(first, second);
             // endregion
         }
     };
 
-    template <typename T_VertexView, typename T_FaceView, typename T_NormalView, typename... T_Args>
-    ALPAKA_FN_ACC auto makeEvalFunctor(T_VertexView &&vertices, T_FaceView &&faces, T_NormalView &&normals,
-                                       T_Args &&...args) {
-        return EvalFunctor<std::remove_cvref_t<T_VertexView>, std::remove_cvref_t<T_FaceView>,
-                           std::remove_cvref_t<T_NormalView>>{
-            std::forward<T_VertexView>(vertices), std::forward<T_FaceView>(faces), std::forward<T_NormalView>(normals),
-            std::forward<T_Args>(args)...};
+    /**
+     * Frame specification for the face range.
+     *
+     * Alpaka translates a frame specification into the backend thread specification:
+     * host executors map one frame to one hardware thread, device executors map the
+     * frame extent to the threads per block. Sizing the frame explicitly avoids the
+     * generic element-wise heuristic, which leaves reduction kernels with too few
+     * blocks to fill the device.
+     */
+    inline auto evaluationFrameSpec(ppb::alpakaBackend::Device const &device, Idx numFaces) {
+        auto const props = device.getDeviceProperties();
+        Idx threadsPerBlock = 1;
+        Idx numBlocks = 1;
+        if (props.warpSize == 1u) {
+            // Host executors map one block to one hardware thread.
+            Idx const workers = std::max<Idx>(1, props.multiProcessorCount);
+            numBlocks = std::min(numFaces, workers);
+        }
+        else {
+            // One face per thread, 256 threads per block.
+            threadsPerBlock = 256;
+            numBlocks = (numFaces + threadsPerBlock - 1) / threadsPerBlock;
+        }
+        return alpaka::onHost::FrameSpec{IdxVec{numBlocks}, IdxVec{threadsPerBlock}, ppb::alpakaBackend::computeExec};
     }
 
-    /** Frame specification used by the fused evaluation/reduction kernel. */
-    inline auto evaluationFrameSpec(ppb::alpakaBackend::Device const &device, Idx numFaces) {
-        return alpaka::onHost::getFrameSpec(device, ppb::alpakaBackend::computeExec, IdxVec{numFaces});
+    inline auto cachedFrameSpec(Idx numBlocks, Idx frameExtent) {
+        return alpaka::onHost::FrameSpec{IdxVec{numBlocks}, IdxVec{frameExtent}, ppb::alpakaBackend::computeExec};
     }
 
     /** Evaluate all faces and reduce each block to one partial result. */
@@ -261,18 +295,19 @@ namespace {
         FloatType p1;
         FloatType p2;
         FloatType p3;
-        uint32_t dynSharedMemBytes = 0u;
+        uint32_t dynSharedMemBytes;
 
         ALPAKA_FN_ACC void operator()(auto const &acc, alpaka::concepts::IMdSpan auto partials, Idx numFaces) const {
             using namespace alpaka;
             auto const threadCount = acc[layer::thread].count().product();
-            auto const threadIdx = linearize(acc[layer::thread].count(), acc[layer::thread].idx());
             auto const blockIdx = linearize(acc[layer::block].count(), acc[layer::block].idx());
+            auto const threadIdx = linearize(acc[layer::thread].count(), acc[layer::thread].idx());
 
-            auto eval = makeEvalFunctor(vertices, faces, normals, p1, p2, p3);
+            EvalFunctor functor{vertices, faces, normals, p1, p2, p3};
             GravityModelResult local{};
-            for (auto idx : onAcc::makeIdxMap(acc, onAcc::worker::linearThreadsInGrid, IdxRange{numFaces}))
-                local = std::plus{}(local, eval(idx.x()));
+            FaceRange const range = threadFaceRange(acc, numFaces);
+            for (Idx i = range.begin; i < range.end; ++i)
+                functor.accumulate(local, i);
 
             auto *shared = onAcc::getDynSharedMem<GravityModelResult>(acc);
             auto const linearThreadIdx = static_cast<uint32_t>(threadIdx);
@@ -281,7 +316,7 @@ namespace {
 
             for (uint32_t offset = static_cast<uint32_t>(threadCount) / 2u; offset > 0u; offset /= 2u) {
                 if (linearThreadIdx < offset)
-                    shared[linearThreadIdx] = std::plus{}(shared[linearThreadIdx], shared[linearThreadIdx + offset]);
+                    shared[linearThreadIdx] += shared[linearThreadIdx + offset];
                 onAcc::syncBlockThreads(acc);
             }
 
@@ -290,13 +325,16 @@ namespace {
         }
     };
 
-    template <typename T_VertexView, typename T_FaceView, typename T_NormalView, typename... T_Args>
-    auto makeEvalReduceKernel(T_VertexView &&vertices, T_FaceView &&faces, T_NormalView &&normals, T_Args &&...args) {
-        return EvalReduceKernel<std::remove_cvref_t<T_VertexView>, std::remove_cvref_t<T_FaceView>,
-                                std::remove_cvref_t<T_NormalView>>{
-            std::forward<T_VertexView>(vertices), std::forward<T_FaceView>(faces), std::forward<T_NormalView>(normals),
-            std::forward<T_Args>(args)...};
-    }
+    template <typename T_VertexMirror, typename T_FaceMirror, typename T_Normals, typename T_Partials>
+    struct GravityStorage {
+        T_VertexMirror verticesM;
+        T_FaceMirror facesM;
+        T_Normals normals;
+        T_Partials partials;
+        Idx evaluationBlockCount;
+        Idx evaluationFrameExtent;
+        uint32_t evaluationDynSharedMemBytes;
+    };
 
     inline auto makeGravityStorage(std::vector<Array3> const &Vertices, std::vector<IndexArray3> const &Faces,
                                    ppb::alpakaBackend::Device const &device, ppb::alpakaBackend::Queue const &queue) {
@@ -305,12 +343,13 @@ namespace {
         auto normals = alpaka::onHost::alloc<Array3>(device, static_cast<Idx>(Faces.size()));
         auto frameSpec = evaluationFrameSpec(device, static_cast<Idx>(Faces.size()));
         auto evaluationBlockCount = static_cast<Idx>(frameSpec.getNumFrames().product());
-        auto evaluationDynSharedMemBytes =
-            static_cast<uint32_t>(frameSpec.getFrameExtents().product() * sizeof(GravityModelResult));
-        auto partialsD = alpaka::onHost::alloc<GravityModelResult>(device, evaluationBlockCount);
-        auto partialsH = alpaka::onHost::allocHost<GravityModelResult>(evaluationBlockCount);
+        auto evaluationFrameExtent = static_cast<Idx>(frameSpec.getFrameExtents().product());
+        auto evaluationDynSharedMemBytes = static_cast<uint32_t>(evaluationFrameExtent * sizeof(GravityModelResult));
+        // Pinned and mapped: the kernel writes the per-block partials straight into
+        // this host buffer, so no device-to-host copy is needed per evaluation.
+        auto partials = alpaka::onHost::allocMapped<GravityModelResult>(device, evaluationBlockCount);
         return GravityStorage{std::move(verticesM),       std::move(facesM),    std::move(normals),
-                              std::move(partialsD),       std::move(partialsH), evaluationBlockCount,
+                              std::move(partials),        evaluationBlockCount, evaluationFrameExtent,
                               evaluationDynSharedMemBytes};
     }
 
@@ -321,30 +360,28 @@ namespace {
                          const double density, ppb::alpakaBackend::Device device, ppb::alpakaBackend::Queue queue,
                          T_Storage storage) :
             GravityEvaluableBase(Vertices, Faces, density), _device(std::move(device)), _queue(std::move(queue)),
-            _storage(std::move(storage)) {}
+            _storage(std::move(storage)) {
+            init();
+        }
 
         GravityModelResult evaluate(const Array3 &Point) override {
-            if (!_initialized)
-                init();
             PPB_MARKER_GPU_SCOPE("evaluate");
 
             const Idx num_faces = _faces.size();
-            auto evalReduceKernel = makeEvalReduceKernel(
-                alpaka::makeView(_storage.verticesM), alpaka::makeView(_storage.facesM),
-                alpaka::makeView(_storage.normals), Point[0], Point[1], Point[2], _storage.evaluationDynSharedMemBytes);
-
-            auto reduceFrameSpec = evaluationFrameSpec(_device, num_faces);
-            // The serial executor materializes only one block; zero the unused
-            // partials so the host sum does not read uninitialized memory.
-            alpaka::onHost::memset(_queue, _storage.partialsD, std::uint8_t{0});
-            _queue.enqueue(reduceFrameSpec, alpaka::KernelBundle{evalReduceKernel, _storage.partialsD, num_faces});
-            alpaka::onHost::wait(_queue);
-            alpaka::onHost::memcpy(_queue, _storage.partialsH, _storage.partialsD);
+            EvalReduceKernel evalReduceKernel{alpaka::makeView(_storage.verticesM),
+                                              alpaka::makeView(_storage.facesM),
+                                              alpaka::makeView(_storage.normals),
+                                              Point[0],
+                                              Point[1],
+                                              Point[2],
+                                              _storage.evaluationDynSharedMemBytes};
+            auto frameSpec = cachedFrameSpec(_storage.evaluationBlockCount, _storage.evaluationFrameExtent);
+            _queue.enqueue(frameSpec, alpaka::KernelBundle{evalReduceKernel, _storage.partials, num_faces});
             alpaka::onHost::wait(_queue);
 
             GravityModelResult result{};
             for (Idx i = 0; i < _storage.evaluationBlockCount; ++i)
-                result += _storage.partialsH[i];
+                result += _storage.partials[i];
 
             const double prefix = GRAVITATIONAL_CONSTANT * _density;
             result.potential = (result.potential * prefix) / 2.0;
@@ -359,14 +396,11 @@ namespace {
             const Idx num_faces = _faces.size();
 
             NormalKernel normalKernel;
-            IdxVec const extent{num_faces};
-            auto frameSpec = alpaka::onHost::getFrameSpec(_device, ppb::alpakaBackend::computeExec, extent);
+            auto frameSpec = cachedFrameSpec(_storage.evaluationBlockCount, _storage.evaluationFrameExtent);
             _queue.enqueue(frameSpec,
                            alpaka::KernelBundle{normalKernel, alpaka::makeView(_storage.verticesM),
                                                 alpaka::makeView(_storage.facesM), _storage.normals, num_faces});
             alpaka::onHost::wait(_queue);
-
-            _initialized = true;
         }
 
         ppb::alpakaBackend::Device _device;
