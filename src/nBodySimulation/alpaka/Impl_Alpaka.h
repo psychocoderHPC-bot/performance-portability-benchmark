@@ -11,20 +11,17 @@
 #include "nBodySimulation/NBodySimulation.h"
 #include "nBodySimulation/Particle.h"
 
-namespace ppb
-{
+namespace ppb {
     using AlpakaIdxVec = alpaka::Vec<std::size_t, 1u>;
 
     /** Structure-of-arrays storage for the particles on host and device. */
-    template<typename FloatType>
-    struct AlpakaParticleSoA
-    {
+    template <typename FloatType>
+    struct AlpakaParticleSoA {
         using float_type = FloatType;
-        using Buffer = decltype(alpaka::onHost::alloc<FloatType>(
-            std::declval<alpakaBackend::Device const&>(),
-            std::declval<AlpakaIdxVec const&>()));
+        using Buffer = decltype(alpaka::onHost::alloc<FloatType>(std::declval<alpakaBackend::Device const &>(),
+                                                                 std::declval<AlpakaIdxVec const &>()));
 
-        const std::vector<Particle<FloatType>>& _ref;
+        const std::vector<Particle<FloatType>> &_ref;
         std::size_t size;
 
         Buffer posX;
@@ -41,18 +38,15 @@ namespace ppb
         Buffer oldForceZ;
         Buffer mass;
 
-        AlpakaParticleSoA(
-            const std::vector<Particle<FloatType>>& particles,
-            alpakaBackend::Device const& device,
-            alpakaBackend::Queue const& queue);
+        AlpakaParticleSoA(const std::vector<Particle<FloatType>> &particles, alpakaBackend::Device const &device,
+                          alpakaBackend::Queue const &queue);
 
-        std::vector<Particle<FloatType>> toParticles(alpakaBackend::Queue const& queue) const;
+        std::vector<Particle<FloatType>> toParticles(alpakaBackend::Queue const &queue) const;
     };
 
     /** Alpaka v3 n-body implementation using velocity Verlet and a Lennard-Jones force. */
-    template<typename FloatType>
-    class ImplAlpaka
-    {
+    template <typename FloatType>
+    class ImplAlpakaBase {
     protected:
         alpakaBackend::Device _device;
         alpakaBackend::Queue _queue;
@@ -62,24 +56,24 @@ namespace ppb
         std::optional<AlpakaParticleSoA<FloatType>> _particles{std::nullopt};
 
         /** Marker tags have to be unique within one executable, which also runs the SIMD variant. */
-        const char* _positionsTag{"positions"};
-        const char* _velocitiesTag{"velocities"};
-        const char* _forcesTag{"forces"};
+        const char *_positionsTag{"positions"};
+        const char *_velocitiesTag{"velocities"};
+        const char *_forcesTag{"forces"};
 
     public:
         using float_type = FloatType;
 
-        explicit ImplAlpaka(const ParticleSimulationConfig<FloatType>& config);
+        explicit ImplAlpakaBase(const ParticleSimulationConfig<FloatType> &config);
 
-        virtual ~ImplAlpaka() = default;
+        virtual ~ImplAlpakaBase() = default;
 
-        std::pair<std::vector<Particle<FloatType>>, ParticleSimulationTimings> simulate(
-            const std::vector<Particle<FloatType>>& particles);
+        std::pair<std::vector<Particle<FloatType>>, ParticleSimulationTimings>
+        simulate(const std::vector<Particle<FloatType>> &particles);
 
         void updatePositionsAndResetForce();
 
         void updateVelocities();
 
-        virtual void computeForces();
+        virtual void computeForces() = 0;
     };
 } // namespace ppb

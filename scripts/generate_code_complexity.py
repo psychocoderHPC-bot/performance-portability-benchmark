@@ -219,13 +219,8 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
             sources.append("nBodySimulation/opencl/ForceKernel.cl")
         entries.append(impl("NBody", framework, dialect, *sources))
     entries.append(impl(
-        "NBody", "Alpaka[Native]", "alpaka",
+        "NBody", "Alpaka", "alpaka",
         "nBodySimulation/alpaka/NBodyAlpaka.cpp",
-        "nBodySimulation/alpaka/Impl_Alpaka.h",
-        "common/alpaka/Runtime.h",
-    ))
-    entries.append(impl(
-        "NBody", "Alpaka[SimdAlgo]", "alpaka",
         "nBodySimulation/alpaka/Impl_Alpaka.h",
         "nBodySimulation/alpaka/NBodyAlpakaSimd.cpp",
         "nBodySimulation/alpaka/Impl_AlpakaSimd.h",
