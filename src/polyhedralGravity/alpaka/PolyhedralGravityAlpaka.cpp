@@ -60,7 +60,7 @@ namespace {
     ALPAKA_FN_ACC inline FaceRange threadFaceRange(auto const &acc, Idx numFaces) {
         Idx const thread = globalThreadIdx(acc);
         Idx const threadCount = globalThreadCount(acc);
-        Idx const chunk = (numFaces + threadCount - 1) / threadCount;
+        Idx const chunk = alpaka::divCeil(numFaces, threadCount);
         Idx const begin = thread * chunk;
         return {begin, begin + chunk < numFaces ? begin + chunk : numFaces};
     }
@@ -268,22 +268,22 @@ namespace {
     inline auto evaluationFrameSpec(ppb::alpakaBackend::Device const &device, Idx numFaces) {
         auto const props = device.getDeviceProperties();
         Idx threadsPerBlock = 1;
-        Idx numBlocks = 1;
+        Idx numFrames = 1;
         if (props.warpSize == 1u) {
             // Host executors map one block to one hardware thread.
             Idx const workers = std::max<Idx>(1, props.multiProcessorCount);
-            numBlocks = std::min(numFaces, workers);
+            numFrames = std::min(numFaces, workers);
         }
         else {
             // One face per thread, 256 threads per block.
             threadsPerBlock = 256;
-            numBlocks = (numFaces + threadsPerBlock - 1) / threadsPerBlock;
+            numFrames = alpaka::divCeil(numFaces, threadsPerBlock);
         }
-        return alpaka::onHost::FrameSpec{IdxVec{numBlocks}, IdxVec{threadsPerBlock}, ppb::alpakaBackend::computeExec};
+        return alpaka::onHost::FrameSpec{IdxVec{numFrames}, IdxVec{threadsPerBlock}, ppb::alpakaBackend::computeExec};
     }
 
-    inline auto cachedFrameSpec(Idx numBlocks, Idx frameExtent) {
-        return alpaka::onHost::FrameSpec{IdxVec{numBlocks}, IdxVec{frameExtent}, ppb::alpakaBackend::computeExec};
+    inline auto cachedFrameSpec(Idx numFrames, Idx frameExtent) {
+        return alpaka::onHost::FrameSpec{IdxVec{numFrames}, IdxVec{frameExtent}, ppb::alpakaBackend::computeExec};
     }
 
     /** Evaluate all faces and reduce each block to one partial result. */
