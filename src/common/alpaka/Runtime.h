@@ -6,9 +6,10 @@
  * Shared Alpaka v3 bootstrap for all ppb Alpaka v3 backends.
  *
  * The device specification and executor are selected at compile time from
- * Alpaka's enabled backend list. Host CPU is used when no accelerator backend
- * is enabled; otherwise the first enabled accelerator backend is selected. Having this in one place keeps the
- * four backends from carrying four copies of the same selection code.
+ * Alpaka's enabled backend list. CMake enables exactly one backend family
+ * (host CPU, oneAPI, CUDA, or HIP), so the first entry is the selected backend.
+ * Keeping this in one place keeps the four backends from carrying four copies
+ * of the same selection code.
  */
 
 #include <alpaka/alpaka.hpp>
@@ -22,44 +23,13 @@
 
 namespace ppb::alpakaBackend
 {
-    namespace detail
-    {
-        template<typename T_Backend>
-        consteval bool isHostBackend()
-        {
-            return std::same_as<
-                decltype(alpaka::onHost::DeviceSpec{std::declval<T_Backend>()}.getApi()),
-                alpaka::api::Host>;
-        }
-
-        template<std::size_t T_index = 0u>
-        consteval std::size_t firstNonHostBackendIndex()
-        {
-            constexpr std::size_t count = std::tuple_size_v<decltype(
-                alpaka::onHost::allBackends(
-                    alpaka::onHost::enabledDeviceSpecs,
-                    alpaka::exec::enabledExecutors))>;
-            if constexpr(T_index >= count)
-                return 0u;
-            else if constexpr(!isHostBackend<
-                                  std::tuple_element_t<
-                                      T_index,
-                                      decltype(alpaka::onHost::allBackends(
-                                          alpaka::onHost::enabledDeviceSpecs,
-                                          alpaka::exec::enabledExecutors))>>())
-                return T_index;
-            else
-                return firstNonHostBackendIndex<T_index + 1u>();
-        }
-    } // namespace detail
-
     /** All backend combinations enabled by the build. */
     inline constexpr auto backends = alpaka::onHost::allBackends(
         alpaka::onHost::enabledDeviceSpecs,
         alpaka::exec::enabledExecutors);
 
-    /** First non-host backend, or the host backend for a CPU-only build. */
-    inline constexpr auto backend = std::get<detail::firstNonHostBackendIndex()>(backends);
+    /** First backend enabled by the build. CMake enables exactly one backend family. */
+    inline constexpr auto backend = std::get<0>(backends);
 
     /** Device specification and executor selected at compile time from the backend list. */
     inline constexpr auto deviceSpec = alpaka::onHost::DeviceSpec{backend};
