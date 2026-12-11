@@ -221,8 +221,17 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
             sources.append("nBodySimulation/opencl/ForceKernel.cl")
         entries.append(impl("NBody", framework, dialect, *sources))
     entries.append(impl(
-        "NBody", "Alpaka3", "alpaka",
-        *files_below(source, "nBodySimulation/alpaka3"),
+        "NBody", "Alpaka3[Native]", "alpaka",
+        "nBodySimulation/alpaka3/Impl_Alpaka3.cpp",
+        "nBodySimulation/alpaka3/Impl_Alpaka3.h",
+        "common/alpaka3/Runtime.h",
+    ))
+    entries.append(impl(
+        "NBody", "Alpaka3[SimdAlgo]", "alpaka",
+        "nBodySimulation/alpaka3/Impl_Alpaka3.cpp",
+        "nBodySimulation/alpaka3/Impl_Alpaka3.h",
+        "nBodySimulation/alpaka3/Impl_Alpaka3Simd.cpp",
+        "nBodySimulation/alpaka3/Impl_Alpaka3Simd.h",
         "common/alpaka3/Runtime.h",
     ))
     kokkos_base = (
