@@ -1,0 +1,7 @@
+add_library(matMul_alpaka3_lib STATIC Impl_Alpaka3.cpp Impl_Alpaka3.h)
+target_link_libraries(matMul_alpaka3_lib PUBLIC matMul_lib)
+ppb_alpaka3_finalize(matMul_alpaka3_lib)
+
+add_executable(matMul_alpaka3 main.cpp)
+target_link_libraries(matMul_alpaka3 PUBLIC matMul_alpaka3_lib)
+ppb_alpaka3_finalize(matMul_alpaka3)

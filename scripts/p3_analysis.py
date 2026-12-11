@@ -106,6 +106,7 @@ FRAMEWORK_COLOR_MAP = {
     "Kokkos": TAB20[6],
     "RAJA": TAB20[10],
     "Alpaka": TAB20[12],
+    "Alpaka3": TAB20[19],
     "Cuda": TAB20[8],
     "Slang-Cuda": TAB20[9],
     "Cublas": TAB20[13],
