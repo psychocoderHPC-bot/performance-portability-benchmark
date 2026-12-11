@@ -103,7 +103,7 @@ namespace {
 
                 // n_pq is normalized by |G_pq|, which is |G_pq x N_p| since N_p is a unit vector perpendicular to G_pq
                 const FloatType squaredSegmentNorm = dot(segmentVectors[index], segmentVectors[index]);
-                const FloatType inverseSegmentNorm = 1 / alpaka::math::sqrt(squaredSegmentNorm);
+                const FloatType inverseSegmentNorm = alpaka::math::rsqrt(squaredSegmentNorm);
                 const FloatType segmentNorm = squaredSegmentNorm * inverseSegmentNorm;
                 segmentUnitNormals[index] = cross(segmentVectors[index], planeUnitNormal) * inverseSegmentNorm;
 
