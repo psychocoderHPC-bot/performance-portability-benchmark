@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -237,18 +238,17 @@ namespace {
         }
     };
 
+    template <typename T_VertexView, typename T_FaceView, typename T_NormalView, typename... T_Args>
+    auto makeEvalFunctor(T_VertexView &&vertices, T_FaceView &&faces, T_NormalView &&normals, T_Args &&...args) {
+        return EvalFunctor<std::remove_cvref_t<T_VertexView>, std::remove_cvref_t<T_FaceView>,
+                           std::remove_cvref_t<T_NormalView>>{
+            std::forward<T_VertexView>(vertices), std::forward<T_FaceView>(faces), std::forward<T_NormalView>(normals),
+            std::forward<T_Args>(args)...};
+    }
+
     /** Frame specification used by the fused evaluation/reduction kernel. */
     inline auto evaluationFrameSpec(ppb::alpakaBackend::Device const &device, Idx numFaces) {
         return alpaka::onHost::getFrameSpec(device, ppb::alpakaBackend::computeExec, IdxVec{numFaces});
-    }
-
-    inline Idx evaluationBlockCount(ppb::alpakaBackend::Device const &device, Idx numFaces) {
-        return static_cast<Idx>(evaluationFrameSpec(device, numFaces).getNumFrames().product());
-    }
-
-    inline uint32_t evaluationDynSharedMemBytes(ppb::alpakaBackend::Device const &device, Idx numFaces) {
-        return static_cast<uint32_t>(evaluationFrameSpec(device, numFaces).getFrameExtents().product() *
-                                     sizeof(GravityModelResult));
     }
 
     /** Evaluate all faces and reduce each block to one partial result. */
@@ -268,7 +268,7 @@ namespace {
             auto const threadIdx = linearize(acc[layer::thread].count(), acc[layer::thread].idx());
             auto const blockIdx = linearize(acc[layer::block].count(), acc[layer::block].idx());
 
-            EvalFunctor<T_VertexView, T_FaceView, T_NormalView> eval{vertices, faces, normals, p1, p2, p3};
+            auto eval = makeEvalFunctor(vertices, faces, normals, p1, p2, p3);
             GravityModelResult local{};
             for (auto idx : onAcc::makeIdxMap(acc, onAcc::worker::linearThreadsInGrid, IdxRange{numFaces}))
                 local = std::plus{}(local, eval(idx.x()));
@@ -289,6 +289,14 @@ namespace {
         }
     };
 
+    template <typename T_VertexView, typename T_FaceView, typename T_NormalView, typename... T_Args>
+    auto makeEvalReduceKernel(T_VertexView &&vertices, T_FaceView &&faces, T_NormalView &&normals, T_Args &&...args) {
+        return EvalReduceKernel<std::remove_cvref_t<T_VertexView>, std::remove_cvref_t<T_FaceView>,
+                                std::remove_cvref_t<T_NormalView>>{
+            std::forward<T_VertexView>(vertices), std::forward<T_FaceView>(faces), std::forward<T_NormalView>(normals),
+            std::forward<T_Args>(args)...};
+    }
+
     class GravityEvaluable : public GravityEvaluableBase {
     public:
         GravityEvaluable(const std::vector<Array3> &Vertices, const std::vector<IndexArray3> &Faces,
@@ -297,8 +305,11 @@ namespace {
             _queue(ppb::alpakaBackend::makeQueue(_device)), _verticesM(ppb::alpakaBackend::getMirror(Vertices, _queue)),
             _facesM(ppb::alpakaBackend::getMirror(Faces, _queue)),
             _normals_d(alpaka::onHost::alloc<Array3>(_device, static_cast<Idx>(Faces.size()))),
-            _evaluationBlockCount(evaluationBlockCount(_device, static_cast<Idx>(Faces.size()))),
-            _evaluationDynSharedMemBytes(evaluationDynSharedMemBytes(_device, static_cast<Idx>(Faces.size()))),
+            _evaluationBlockCount(static_cast<Idx>(
+                evaluationFrameSpec(_device, static_cast<Idx>(Faces.size())).getNumFrames().product())),
+            _evaluationDynSharedMemBytes(static_cast<uint32_t>(
+                evaluationFrameSpec(_device, static_cast<Idx>(Faces.size())).getFrameExtents().product() *
+                sizeof(GravityModelResult))),
             _partials_d(alpaka::onHost::alloc<GravityModelResult>(_device, _evaluationBlockCount)),
             _partials_h(alpaka::onHost::allocHost<GravityModelResult>(_evaluationBlockCount)) {}
 
@@ -308,16 +319,9 @@ namespace {
             PPB_MARKER_GPU_SCOPE("evaluate");
 
             const Idx num_faces = _faces.size();
-            using VertexView = decltype(alpaka::makeView(_verticesM));
-            using FaceView = decltype(alpaka::makeView(_facesM));
-            using NormalView = decltype(alpaka::makeView(_normals_d));
-            EvalReduceKernel<VertexView, FaceView, NormalView> evalReduceKernel{alpaka::makeView(_verticesM),
-                                                                                alpaka::makeView(_facesM),
-                                                                                alpaka::makeView(_normals_d),
-                                                                                Point[0],
-                                                                                Point[1],
-                                                                                Point[2],
-                                                                                _evaluationDynSharedMemBytes};
+            auto evalReduceKernel = makeEvalReduceKernel(alpaka::makeView(_verticesM), alpaka::makeView(_facesM),
+                                                         alpaka::makeView(_normals_d), Point[0], Point[1], Point[2],
+                                                         _evaluationDynSharedMemBytes);
 
             auto reduceFrameSpec = evaluationFrameSpec(_device, num_faces);
             // The serial executor materializes only one block; zero the unused

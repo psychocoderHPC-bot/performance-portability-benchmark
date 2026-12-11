@@ -4,15 +4,17 @@
 
 #include <algorithm>
 #include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <type_traits>
+#include <utility>
 
 namespace ppb {
     namespace {
         using IdxVec = AlpakaIdxVec;
 
-        template <typename FloatType>
         inline auto makeFrameSpec(std::size_t n, alpakaBackend::Device &device) {
             // One warp reduces all j contributions for one particle. Four warps
             // share a block so the frame stays a multiple of the warp size.
@@ -40,6 +42,17 @@ namespace ppb {
             T_View oldForceY;
             T_View oldForceZ;
         };
+
+        inline auto makeParticleViews(auto &&particles) {
+            using View = decltype(alpaka::makeView(particles.posX));
+            return ParticleViews<View>{alpaka::makeView(particles.posX),      alpaka::makeView(particles.posY),
+                                       alpaka::makeView(particles.posZ),      alpaka::makeView(particles.velX),
+                                       alpaka::makeView(particles.velY),      alpaka::makeView(particles.velZ),
+                                       alpaka::makeView(particles.forceX),    alpaka::makeView(particles.forceY),
+                                       alpaka::makeView(particles.forceZ),    alpaka::makeView(particles.oldForceX),
+                                       alpaka::makeView(particles.oldForceY), alpaka::makeView(particles.oldForceZ)};
+        }
+
 
         struct PositionResetKernel {
             ALPAKA_FN_ACC void operator()(auto const &acc, auto p, std::size_t numParticles, auto dt, auto globalForceX,
@@ -225,21 +238,16 @@ namespace ppb {
             hForceZ[i] = force[2];
         }
 
-        IdxVec const extent{size};
-        auto copyToDevice = [&](auto &deviceBuffer, auto const &hostVector) {
-            auto hostView = alpaka::makeView(alpaka::api::host, hostVector.data(), extent);
-            alpaka::onHost::memcpy(queue, deviceBuffer, hostView);
-        };
-        copyToDevice(posX, hPosX);
-        copyToDevice(posY, hPosY);
-        copyToDevice(posZ, hPosZ);
-        copyToDevice(velX, hVelX);
-        copyToDevice(velY, hVelY);
-        copyToDevice(velZ, hVelZ);
-        copyToDevice(forceX, hForceX);
-        copyToDevice(forceY, hForceY);
-        copyToDevice(forceZ, hForceZ);
-        copyToDevice(mass, hMass);
+        alpaka::onHost::memcpy(queue, posX, hPosX);
+        alpaka::onHost::memcpy(queue, posY, hPosY);
+        alpaka::onHost::memcpy(queue, posZ, hPosZ);
+        alpaka::onHost::memcpy(queue, velX, hVelX);
+        alpaka::onHost::memcpy(queue, velY, hVelY);
+        alpaka::onHost::memcpy(queue, velZ, hVelZ);
+        alpaka::onHost::memcpy(queue, forceX, hForceX);
+        alpaka::onHost::memcpy(queue, forceY, hForceY);
+        alpaka::onHost::memcpy(queue, forceZ, hForceZ);
+        alpaka::onHost::memcpy(queue, mass, hMass);
         alpaka::onHost::memset(queue, oldForceX, uint8_t{0});
         alpaka::onHost::memset(queue, oldForceY, uint8_t{0});
         alpaka::onHost::memset(queue, oldForceZ, uint8_t{0});
@@ -254,20 +262,15 @@ namespace ppb {
         std::vector<FloatType> hPosX(size), hPosY(size), hPosZ(size);
         std::vector<FloatType> hVelX(size), hVelY(size), hVelZ(size);
         std::vector<FloatType> hForceX(size), hForceY(size), hForceZ(size);
-        IdxVec const extent{size};
-        auto copyToHost = [&](auto const &deviceBuffer, auto &hostVector) {
-            auto hostView = alpaka::makeView(alpaka::api::host, hostVector.data(), extent);
-            alpaka::onHost::memcpy(queue, hostView, deviceBuffer);
-        };
-        copyToHost(posX, hPosX);
-        copyToHost(posY, hPosY);
-        copyToHost(posZ, hPosZ);
-        copyToHost(velX, hVelX);
-        copyToHost(velY, hVelY);
-        copyToHost(velZ, hVelZ);
-        copyToHost(forceX, hForceX);
-        copyToHost(forceY, hForceY);
-        copyToHost(forceZ, hForceZ);
+        alpaka::onHost::memcpy(queue, hPosX, posX);
+        alpaka::onHost::memcpy(queue, hPosY, posY);
+        alpaka::onHost::memcpy(queue, hPosZ, posZ);
+        alpaka::onHost::memcpy(queue, hVelX, velX);
+        alpaka::onHost::memcpy(queue, hVelY, velY);
+        alpaka::onHost::memcpy(queue, hVelZ, velZ);
+        alpaka::onHost::memcpy(queue, hForceX, forceX);
+        alpaka::onHost::memcpy(queue, hForceY, forceY);
+        alpaka::onHost::memcpy(queue, hForceZ, forceZ);
         alpaka::onHost::wait(queue);
 
         for (std::size_t i = 0; i < size; ++i) {
@@ -303,16 +306,9 @@ namespace ppb {
         const std::size_t n = _particles->size;
         const auto dt = static_cast<FloatType>(_config.deltaT);
 
-        using View = decltype(alpaka::makeView(_particles->posX));
-        auto views =
-            ParticleViews<View>{alpaka::makeView(_particles->posX),      alpaka::makeView(_particles->posY),
-                                alpaka::makeView(_particles->posZ),      alpaka::makeView(_particles->velX),
-                                alpaka::makeView(_particles->velY),      alpaka::makeView(_particles->velZ),
-                                alpaka::makeView(_particles->forceX),    alpaka::makeView(_particles->forceY),
-                                alpaka::makeView(_particles->forceZ),    alpaka::makeView(_particles->oldForceX),
-                                alpaka::makeView(_particles->oldForceY), alpaka::makeView(_particles->oldForceZ)};
+        auto views = makeParticleViews(*_particles);
         PositionResetKernel kernel;
-        auto frameSpec = makeFrameSpec<FloatType>(n, _device);
+        auto frameSpec = makeFrameSpec(n, _device);
         auto task = alpaka::KernelBundle{kernel,
                                          views,
                                          n,
@@ -335,16 +331,9 @@ namespace ppb {
         const std::size_t n = _particles->size;
         const auto dt = static_cast<FloatType>(_config.deltaT);
 
-        using View = decltype(alpaka::makeView(_particles->velX));
-        auto views =
-            ParticleViews<View>{alpaka::makeView(_particles->posX),      alpaka::makeView(_particles->posY),
-                                alpaka::makeView(_particles->posZ),      alpaka::makeView(_particles->velX),
-                                alpaka::makeView(_particles->velY),      alpaka::makeView(_particles->velZ),
-                                alpaka::makeView(_particles->forceX),    alpaka::makeView(_particles->forceY),
-                                alpaka::makeView(_particles->forceZ),    alpaka::makeView(_particles->oldForceX),
-                                alpaka::makeView(_particles->oldForceY), alpaka::makeView(_particles->oldForceZ)};
+        auto views = makeParticleViews(*_particles);
         VelocityKernel kernel;
-        auto frameSpec = makeFrameSpec<FloatType>(n, _device);
+        auto frameSpec = makeFrameSpec(n, _device);
         auto task = alpaka::KernelBundle{kernel, views, n, dt};
 
         const auto start = std::chrono::high_resolution_clock::now();
@@ -360,7 +349,7 @@ namespace ppb {
         PPB_MARKER_GPU_SCOPE(_forcesTag);
         const std::size_t n = _particles->size;
 
-        auto frameSpec = makeFrameSpec<FloatType>(n, _device);
+        auto frameSpec = makeFrameSpec(n, _device);
 
         SimdForceKernel kernel;
         auto task = alpaka::KernelBundle{kernel,

@@ -21,12 +21,10 @@
 #include <utility>
 #include <vector>
 
-namespace ppb::alpakaBackend
-{
+namespace ppb::alpakaBackend {
     /** All backend combinations enabled by the build. */
-    inline constexpr auto backends = alpaka::onHost::allBackends(
-        alpaka::onHost::enabledDeviceSpecs,
-        alpaka::exec::enabledExecutors);
+    inline constexpr auto backends =
+        alpaka::onHost::allBackends(alpaka::onHost::enabledDeviceSpecs, alpaka::exec::enabledExecutors);
 
     /** First backend enabled by the build. CMake enables exactly one backend family. */
     inline constexpr auto backend = std::get<0>(backends);
@@ -36,22 +34,16 @@ namespace ppb::alpakaBackend
     inline constexpr auto computeExec = alpaka::getExecutor(backend);
 
     /** Create the first device matching the compile-time selected specification. */
-    inline auto makeDevice()
-    {
-        return alpaka::onHost::makeDeviceSelector(deviceSpec).makeDevice(0);
-    }
+    inline auto makeDevice() { return alpaka::onHost::makeDeviceSelector(deviceSpec).makeDevice(0); }
 
     /** Concrete device type produced by the compile-time selected backend. */
     using Device = decltype(makeDevice());
 
     /** Create a blocking queue, matching the queue behaviour used by the Alpaka v2 backends. */
-    inline auto makeQueue(Device& device)
-    {
-        return device.makeQueue(alpaka::queueKind::blocking);
-    }
+    inline auto makeQueue(Device &device) { return device.makeQueue(alpaka::queueKind::blocking); }
 
     /** Concrete blocking queue type produced by the compile-time selected backend. */
-    using Queue = decltype(makeQueue(std::declval<Device&>()));
+    using Queue = decltype(makeQueue(std::declval<Device &>()));
 
     /** @brief Get a multidimensional mirror of a flat host vector for the queue device.
      *
@@ -68,22 +60,16 @@ namespace ppb::alpakaBackend
      * @param extents Logical multidimensional extents of the data in @p in.
      * @return A view into @p in for host queues, otherwise an Alpaka buffer.
      */
-    template<typename DataType>
-    auto getMirror(
-        std::vector<DataType> const& in,
-        auto const& queue,
-        alpaka::concepts::Vector auto const& extents)
-    {
+    template <typename DataType>
+    auto getMirror(std::vector<DataType> const &in, auto const &queue, alpaka::concepts::Vector auto const &extents) {
         using QueueApi = ALPAKA_TYPEOF(queue.getApi());
         assert(extents.product() <= in.size());
         auto hostView = alpaka::makeView(alpaka::api::host, in.data(), extents);
 
-        if constexpr(alpaka::api::host == QueueApi{})
-        {
+        if constexpr (alpaka::api::host == QueueApi{}) {
             return hostView;
         }
-        else
-        {
+        else {
             auto mirror = alpaka::onHost::alloc<DataType>(queue.getDevice(), extents);
             alpaka::onHost::memcpy(queue, mirror, hostView);
             return mirror;
@@ -100,9 +86,8 @@ namespace ppb::alpakaBackend
      * @param queue Queue whose API and device decide whether a copy is needed.
      * @return A view into @p in for host queues, otherwise an Alpaka buffer.
      */
-    template<typename DataType>
-    auto getMirror(std::vector<DataType> const& in, auto const& queue)
-    {
+    template <typename DataType>
+    auto getMirror(std::vector<DataType> const &in, auto const &queue) {
         return ppb::alpakaBackend::getMirror(in, queue, alpaka::Vec<std::size_t, 1u>{in.size()});
     }
 
@@ -111,7 +96,7 @@ namespace ppb::alpakaBackend
      *
      * For a host API this is a mutable view over @p out. For a different API
      * it is an owning, uninitialized Alpaka buffer with @p extents. The caller
-     * must run copyMirrorBack() after the kernel to transfer the result.
+     * the caller must copy it back after the kernel when needed.
      *
      * @param out Host result vector. It must outlive the returned view when
      *            the queue uses the host API.
@@ -119,51 +104,16 @@ namespace ppb::alpakaBackend
      * @param extents Logical multidimensional extents of the result.
      * @return A view into @p out for host queues, otherwise an Alpaka buffer.
      */
-    template<typename DataType>
-    auto getResultMirror(
-        std::vector<DataType>& out,
-        auto const& queue,
-        alpaka::concepts::Vector auto const& extents)
-    {
+    template <typename DataType>
+    auto getResultMirror(std::vector<DataType> &out, auto const &queue, alpaka::concepts::Vector auto const &extents) {
         using QueueApi = ALPAKA_TYPEOF(queue.getApi());
         assert(extents.product() <= out.size());
 
-        if constexpr(alpaka::api::host == QueueApi{})
-        {
+        if constexpr (alpaka::api::host == QueueApi{}) {
             return alpaka::makeView(alpaka::api::host, out.data(), extents);
         }
-        else
-        {
+        else {
             return alpaka::onHost::alloc<DataType>(queue.getDevice(), extents);
-        }
-    }
-
-    /** @brief Copy a result mirror back into the host vector when needed.
-     *
-     * This is a no-op for a host queue because the mirror already aliases
-     * @p out. For a different API it copies the buffer into @p out and waits
-     * for completion.
-     *
-     * @param out Host result vector.
-     * @param mirror Result mirror returned by getResultMirror().
-     * @param queue Queue used to execute the copy.
-     * @param extents Logical multidimensional extents of the result.
-     */
-    template<typename DataType>
-    void copyMirrorBack(
-        std::vector<DataType>& out,
-        auto const& mirror,
-        auto const& queue,
-        alpaka::concepts::Vector auto const& extents)
-    {
-        using QueueApi = ALPAKA_TYPEOF(queue.getApi());
-        assert(extents.product() <= out.size());
-
-        if constexpr(!(alpaka::api::host == QueueApi{}))
-        {
-            auto hostView = alpaka::makeView(alpaka::api::host, out.data(), extents);
-            alpaka::onHost::memcpy(queue, hostView, mirror);
-            alpaka::onHost::wait(queue);
         }
     }
 

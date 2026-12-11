@@ -11,8 +11,7 @@
 #include "common/alpaka/Runtime.h"
 #include "vectorAdditon/VectorAddition.h"
 
-namespace ppb
-{
+namespace ppb {
     /** Alpaka v3 vector addition.
      *
      * The inputs use getMirror: a host view on the host, an allocated device buffer otherwise.
@@ -24,32 +23,22 @@ namespace ppb
      * nvcc 12.5 cannot use a generic __host__ __device__ lambda as a kernel argument,
      * so the equivalent named functor is used instead.
      */
-    struct VAdd
-    {
-        ALPAKA_FN_ACC auto operator()(
-            alpaka::concepts::Simd auto const& a,
-            alpaka::concepts::Simd auto const& b) const
-        {
+    struct VAdd {
+        ALPAKA_FN_ACC auto operator()(alpaka::concepts::Simd auto const &a,
+                                      alpaka::concepts::Simd auto const &b) const {
             return a + b;
         }
     };
 
-    template<typename FloatType>
-    struct AlpakaImpl
-    {
+    template <typename FloatType>
+    struct AlpakaImpl {
         /** Float type of the implementation, required by the benchmark. */
         using float_type = FloatType;
 
-        AlpakaImpl()
-            : device(alpakaBackend::makeDevice())
-            , queue(alpakaBackend::makeQueue(device))
-        {
-        }
+        AlpakaImpl() : device(alpakaBackend::makeDevice()), queue(alpakaBackend::makeQueue(device)) {}
 
-        std::pair<std::vector<float_type>, double> operator()(
-            const std::vector<float_type>& a,
-            const std::vector<float_type>& b)
-        {
+        std::pair<std::vector<float_type>, double> operator()(const std::vector<float_type> &a,
+                                                              const std::vector<float_type> &b) {
             using IdxVec = alpaka::Vec<std::size_t, 1u>;
             const std::size_t size = a.size();
             IdxVec const extent{size};
@@ -61,19 +50,18 @@ namespace ppb
             auto resultMirror = ppb::alpakaBackend::getResultMirror(result, queue, extent);
 
             const auto start = std::chrono::high_resolution_clock::now();
-            alpaka::onHost::transform(
-                queue,
-                alpakaBackend::computeExec,
-                resultMirror,
-                VAdd{},
-                mirrorA,
-                mirrorB);
+            alpaka::onHost::transform(queue, alpakaBackend::computeExec, resultMirror, VAdd{}, mirrorA, mirrorB);
             alpaka::onHost::wait(queue);
             const auto end = std::chrono::high_resolution_clock::now();
-            const double elapsed_nanoseconds = static_cast<double>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+            const double elapsed_nanoseconds =
+                static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
 
-            ppb::alpakaBackend::copyMirrorBack(result, resultMirror, queue, extent);
+            using QueueApi = ALPAKA_TYPEOF(queue.getApi());
+            if constexpr (!(alpaka::api::host == QueueApi{})) {
+                auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extent);
+                alpaka::onHost::memcpy(queue, resultView, resultMirror);
+                alpaka::onHost::wait(queue);
+            }
             return std::make_pair(std::move(result), elapsed_nanoseconds);
         }
 
@@ -95,8 +83,7 @@ BENCHMARK(ppb::VectorAddition<ppb::AlpakaImpl<ppb::VectorAdditionBenchmarkConf::
 #endif
     ->Complexity();
 
-int main(int argc, char** argv)
-{
+int main(int argc, char **argv) {
     ppb::VectorAdditionBenchmarkConf::addContext("Alpaka");
     benchmark::MaybeReenterWithoutASLR(argc, argv);
     ppb::profiling::initialize(&argc, argv);
