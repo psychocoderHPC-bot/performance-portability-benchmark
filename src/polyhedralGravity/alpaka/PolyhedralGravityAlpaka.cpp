@@ -18,17 +18,17 @@ namespace {
     using Idx = std::size_t;
     using IdxVec = alpaka::Vec<Idx, 1u>;
 
-    template <typename T>
-    using DeviceBuffer =
-        decltype(alpaka::onHost::alloc<T>(std::declval<ppb::alpakaBackend::Device const &>(), std::declval<Idx>()));
-
-    template <typename T>
-    using HostBuffer = decltype(alpaka::onHost::allocHost<T>(std::declval<Idx>()));
-
-    using VertexMirror = decltype(ppb::alpakaBackend::getMirror(std::declval<std::vector<Array3> const &>(),
-                                                                std::declval<ppb::alpakaBackend::Queue const &>()));
-    using FaceMirror = decltype(ppb::alpakaBackend::getMirror(std::declval<std::vector<IndexArray3> const &>(),
-                                                              std::declval<ppb::alpakaBackend::Queue const &>()));
+    template <typename T_VertexMirror, typename T_FaceMirror, typename T_Normals, typename T_PartialsD,
+              typename T_PartialsH>
+    struct GravityStorage {
+        T_VertexMirror verticesM;
+        T_FaceMirror facesM;
+        T_Normals normals;
+        T_PartialsD partialsD;
+        T_PartialsH partialsH;
+        Idx evaluationBlockCount;
+        uint32_t evaluationDynSharedMemBytes;
+    };
 
     /** Euclidean norm using the Alpaka device math implementation. */
     ALPAKA_FN_ACC inline FloatType euclideanNormAlpaka(const Array3 &a) { return alpaka::math::sqrt(dot(a, a)); }
@@ -239,7 +239,8 @@ namespace {
     };
 
     template <typename T_VertexView, typename T_FaceView, typename T_NormalView, typename... T_Args>
-    auto makeEvalFunctor(T_VertexView &&vertices, T_FaceView &&faces, T_NormalView &&normals, T_Args &&...args) {
+    ALPAKA_FN_ACC auto makeEvalFunctor(T_VertexView &&vertices, T_FaceView &&faces, T_NormalView &&normals,
+                                       T_Args &&...args) {
         return EvalFunctor<std::remove_cvref_t<T_VertexView>, std::remove_cvref_t<T_FaceView>,
                            std::remove_cvref_t<T_NormalView>>{
             std::forward<T_VertexView>(vertices), std::forward<T_FaceView>(faces), std::forward<T_NormalView>(normals),
@@ -297,21 +298,30 @@ namespace {
             std::forward<T_Args>(args)...};
     }
 
+    inline auto makeGravityStorage(std::vector<Array3> const &Vertices, std::vector<IndexArray3> const &Faces,
+                                   ppb::alpakaBackend::Device const &device, ppb::alpakaBackend::Queue const &queue) {
+        auto verticesM = ppb::alpakaBackend::getMirror(Vertices, queue);
+        auto facesM = ppb::alpakaBackend::getMirror(Faces, queue);
+        auto normals = alpaka::onHost::alloc<Array3>(device, static_cast<Idx>(Faces.size()));
+        auto frameSpec = evaluationFrameSpec(device, static_cast<Idx>(Faces.size()));
+        auto evaluationBlockCount = static_cast<Idx>(frameSpec.getNumFrames().product());
+        auto evaluationDynSharedMemBytes =
+            static_cast<uint32_t>(frameSpec.getFrameExtents().product() * sizeof(GravityModelResult));
+        auto partialsD = alpaka::onHost::alloc<GravityModelResult>(device, evaluationBlockCount);
+        auto partialsH = alpaka::onHost::allocHost<GravityModelResult>(evaluationBlockCount);
+        return GravityStorage{std::move(verticesM),       std::move(facesM),    std::move(normals),
+                              std::move(partialsD),       std::move(partialsH), evaluationBlockCount,
+                              evaluationDynSharedMemBytes};
+    }
+
+    template <typename T_Storage>
     class GravityEvaluable : public GravityEvaluableBase {
     public:
         GravityEvaluable(const std::vector<Array3> &Vertices, const std::vector<IndexArray3> &Faces,
-                         const double density) :
-            GravityEvaluableBase(Vertices, Faces, density), _device(ppb::alpakaBackend::makeDevice()),
-            _queue(ppb::alpakaBackend::makeQueue(_device)), _verticesM(ppb::alpakaBackend::getMirror(Vertices, _queue)),
-            _facesM(ppb::alpakaBackend::getMirror(Faces, _queue)),
-            _normals_d(alpaka::onHost::alloc<Array3>(_device, static_cast<Idx>(Faces.size()))),
-            _evaluationBlockCount(static_cast<Idx>(
-                evaluationFrameSpec(_device, static_cast<Idx>(Faces.size())).getNumFrames().product())),
-            _evaluationDynSharedMemBytes(static_cast<uint32_t>(
-                evaluationFrameSpec(_device, static_cast<Idx>(Faces.size())).getFrameExtents().product() *
-                sizeof(GravityModelResult))),
-            _partials_d(alpaka::onHost::alloc<GravityModelResult>(_device, _evaluationBlockCount)),
-            _partials_h(alpaka::onHost::allocHost<GravityModelResult>(_evaluationBlockCount)) {}
+                         const double density, ppb::alpakaBackend::Device device, ppb::alpakaBackend::Queue queue,
+                         T_Storage storage) :
+            GravityEvaluableBase(Vertices, Faces, density), _device(std::move(device)), _queue(std::move(queue)),
+            _storage(std::move(storage)) {}
 
         GravityModelResult evaluate(const Array3 &Point) override {
             if (!_initialized)
@@ -319,22 +329,22 @@ namespace {
             PPB_MARKER_GPU_SCOPE("evaluate");
 
             const Idx num_faces = _faces.size();
-            auto evalReduceKernel = makeEvalReduceKernel(alpaka::makeView(_verticesM), alpaka::makeView(_facesM),
-                                                         alpaka::makeView(_normals_d), Point[0], Point[1], Point[2],
-                                                         _evaluationDynSharedMemBytes);
+            auto evalReduceKernel = makeEvalReduceKernel(
+                alpaka::makeView(_storage.verticesM), alpaka::makeView(_storage.facesM),
+                alpaka::makeView(_storage.normals), Point[0], Point[1], Point[2], _storage.evaluationDynSharedMemBytes);
 
             auto reduceFrameSpec = evaluationFrameSpec(_device, num_faces);
             // The serial executor materializes only one block; zero the unused
             // partials so the host sum does not read uninitialized memory.
-            alpaka::onHost::memset(_queue, _partials_d, std::uint8_t{0});
-            _queue.enqueue(reduceFrameSpec, alpaka::KernelBundle{evalReduceKernel, _partials_d, num_faces});
+            alpaka::onHost::memset(_queue, _storage.partialsD, std::uint8_t{0});
+            _queue.enqueue(reduceFrameSpec, alpaka::KernelBundle{evalReduceKernel, _storage.partialsD, num_faces});
             alpaka::onHost::wait(_queue);
-            alpaka::onHost::memcpy(_queue, _partials_h, _partials_d);
+            alpaka::onHost::memcpy(_queue, _storage.partialsH, _storage.partialsD);
             alpaka::onHost::wait(_queue);
 
             GravityModelResult result{};
-            for (Idx i = 0; i < _evaluationBlockCount; ++i)
-                result += _partials_h[i];
+            for (Idx i = 0; i < _storage.evaluationBlockCount; ++i)
+                result += _storage.partialsH[i];
 
             const double prefix = GRAVITATIONAL_CONSTANT * _density;
             result.potential = (result.potential * prefix) / 2.0;
@@ -352,8 +362,8 @@ namespace {
             IdxVec const extent{num_faces};
             auto frameSpec = alpaka::onHost::getFrameSpec(_device, ppb::alpakaBackend::computeExec, extent);
             _queue.enqueue(frameSpec,
-                           alpaka::KernelBundle{normalKernel, alpaka::makeView(_verticesM), alpaka::makeView(_facesM),
-                                                _normals_d, num_faces});
+                           alpaka::KernelBundle{normalKernel, alpaka::makeView(_storage.verticesM),
+                                                alpaka::makeView(_storage.facesM), _storage.normals, num_faces});
             alpaka::onHost::wait(_queue);
 
             _initialized = true;
@@ -361,14 +371,7 @@ namespace {
 
         ppb::alpakaBackend::Device _device;
         ppb::alpakaBackend::Queue _queue;
-
-        VertexMirror _verticesM;
-        FaceMirror _facesM;
-        DeviceBuffer<Array3> _normals_d;
-        Idx _evaluationBlockCount;
-        uint32_t _evaluationDynSharedMemBytes;
-        DeviceBuffer<GravityModelResult> _partials_d;
-        HostBuffer<GravityModelResult> _partials_h;
+        T_Storage _storage;
     };
 } // namespace
 
@@ -377,5 +380,9 @@ GlobalResources::~GlobalResources() = default;
 
 std::unique_ptr<GravityEvaluableBase> create_gravity_evaluable(const std::vector<Array3> &Vertices,
                                                                const std::vector<IndexArray3> &Faces, double density) {
-    return std::make_unique<GravityEvaluable>(Vertices, Faces, density);
+    auto device = ppb::alpakaBackend::makeDevice();
+    auto queue = ppb::alpakaBackend::makeQueue(device);
+    auto storage = makeGravityStorage(Vertices, Faces, device, queue);
+    return std::make_unique<GravityEvaluable<decltype(storage)>>(Vertices, Faces, density, std::move(device),
+                                                                 std::move(queue), std::move(storage));
 }
