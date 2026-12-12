@@ -47,7 +47,9 @@ namespace ppb {
         PPB_MARKER_GPU_STOP("matmul");
 
 
-        Kokkos::deep_copy(exec, hostC, devC);
+        // Blocking copy: the caller reads `result` immediately after this
+        // returns, so the async exec overload would leave it uninitialized.
+        Kokkos::deep_copy(hostC, devC);
         return std::make_pair(result, seconds * 1e9);
     }
 
