@@ -59,3 +59,7 @@ if (${PPB_ENABLE_Slang_Vulkan} OR ${PPB_ENABLE_Slang_Cuda})
 endif ()
 
 add_subdirectory(cpp)
+
+if (${PPB_ENABLE_Alpaka})
+    add_subdirectory(alpaka)
+endif()

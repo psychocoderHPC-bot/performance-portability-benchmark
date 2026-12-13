@@ -57,3 +57,7 @@ if (${PPB_ENABLE_Vulkan})
 endif ()
 
 add_subdirectory(cpp)
+
+if (${PPB_ENABLE_Alpaka})
+    add_subdirectory(alpaka)
+endif()

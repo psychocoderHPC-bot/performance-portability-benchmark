@@ -19,6 +19,11 @@ static void BM_Eros(benchmark::State &state) {
     std::vector<IndexArray3> Faces;
 
     read_tetgen("../data/Eros", Vertices, Faces);
+    if(Vertices.empty() || Faces.empty())
+    {
+        state.SkipWithError("Failed to load the Eros mesh");
+        return;
+    }
 
     const auto evaluable = create_gravity_evaluable(Vertices, Faces, 2.0);
 
@@ -39,6 +44,11 @@ void BM_obj(benchmark::State &state, Args &&...args) {
 
     auto args_tuple = std::make_tuple(std::move(args)...);
     read_obj("../data/" + std::get<0>(args_tuple) + ".obj", Vertices, Faces);
+    if(Vertices.empty() || Faces.empty())
+    {
+        state.SkipWithError("Failed to load the mesh file");
+        return;
+    }
 
     const auto evaluable = create_gravity_evaluable(Vertices, Faces, 2.0);
 

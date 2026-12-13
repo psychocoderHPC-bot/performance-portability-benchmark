@@ -1,0 +1,8 @@
+add_library(polyhedral_alpaka_lib STATIC PolyhedralGravityAlpaka.cpp)
+target_link_libraries(polyhedral_alpaka_lib PUBLIC polyhedral_lib alpaka::alpaka)
+alpaka_finalize(polyhedral_alpaka_lib)
+
+add_executable(polyhedral_alpaka PolyhedralGravityMain.cpp)
+target_compile_definitions(polyhedral_alpaka PRIVATE PARADIGM="Alpaka")
+target_link_libraries(polyhedral_alpaka PUBLIC polyhedral_alpaka_lib alpaka::alpaka)
+alpaka_finalize(polyhedral_alpaka)

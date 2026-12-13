@@ -1,0 +1,7 @@
+add_library(matMul_alpaka_lib STATIC MatrixMultiplicationAlpaka.cpp Impl_Alpaka.h)
+target_link_libraries(matMul_alpaka_lib PUBLIC matMul_lib alpaka::alpaka)
+alpaka_finalize(matMul_alpaka_lib)
+
+add_executable(matMul_alpaka MatrixMultiplicationMain.cpp)
+target_link_libraries(matMul_alpaka PUBLIC matMul_alpaka_lib alpaka::alpaka)
+alpaka_finalize(matMul_alpaka)
