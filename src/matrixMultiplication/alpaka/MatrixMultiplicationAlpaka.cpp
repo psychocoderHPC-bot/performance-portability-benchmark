@@ -101,11 +101,18 @@ namespace ppb {
         const IdxVec extentB(config.n, config.k);
         const IdxVec extentC(config.n, config.m);
 
-        // On the host these are views into the input vectors. On a GPU they are
-        // owning buffers with the same extents.
-        auto mirrorA = ppb::alpakaBackend::getMirror(a, queue, extentA);
-        auto mirrorB = ppb::alpakaBackend::getMirror(b, queue, extentB);
-        auto resultMirror = ppb::alpakaBackend::getResultMirror(result, queue, extentC);
+        // Shape the flat host vectors as 2D views. allocOrReuse borrows these
+        // views on the host and allocates device storage with the same extents
+        // on a GPU.
+        auto hostA = alpaka::makeView(alpaka::api::host, a.data(), extentA);
+        auto hostB = alpaka::makeView(alpaka::api::host, b.data(), extentB);
+        auto hostC = alpaka::makeView(alpaka::api::host, result.data(), extentC);
+        auto mirrorA = alpaka::onHost::allocOrReuse(device, hostA, alpaka::access::read);
+        auto mirrorB = alpaka::onHost::allocOrReuse(device, hostB, alpaka::access::read);
+        auto resultMirror = alpaka::onHost::allocOrReuse(device, hostC, alpaka::access::write);
+
+        mirrorA.copyIn(queue);
+        mirrorB.copyIn(queue);
 
         MatMulKernel kernel;
         auto const frameExtent = tileExtent;
@@ -115,19 +122,16 @@ namespace ppb {
 
         PPB_MARKER_GPU_START("matmul");
         const auto start = std::chrono::high_resolution_clock::now();
-        queue.enqueue(frameSpec, alpaka::KernelBundle{kernel, mirrorA, mirrorB, resultMirror});
+        queue.enqueue(frameSpec, alpaka::KernelBundle{kernel, mirrorA.getView(), mirrorB.getView(),
+                                                      resultMirror.getView()});
         alpaka::onHost::wait(queue);
         const auto end = std::chrono::high_resolution_clock::now();
         PPB_MARKER_GPU_STOP("matmul");
         const double elapsed_nanoseconds =
             static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
 
-        using QueueApi = ALPAKA_TYPEOF(queue.getApi());
-        if constexpr (!(alpaka::api::host == QueueApi{})) {
-            auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extentC);
-            alpaka::onHost::memcpy(queue, resultView, resultMirror);
-            alpaka::onHost::wait(queue);
-        }
+        resultMirror.copyBack(queue);
+        alpaka::onHost::wait(queue);
 
         return std::make_pair(std::move(result), elapsed_nanoseconds);
     }

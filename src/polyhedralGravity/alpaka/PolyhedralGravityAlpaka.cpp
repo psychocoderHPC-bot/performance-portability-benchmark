@@ -324,10 +324,28 @@ namespace {
         uint32_t evaluationDynSharedMemBytes;
     };
 
-    inline auto makeGravityStorage(std::vector<Array3> const &Vertices, std::vector<IndexArray3> const &Faces,
+    // Spell the storage type out explicitly. nvcc 12.5 mis-parses the
+    // GravityEvaluable<decltype(storage)> instantiation when the storage is an
+    // aggregate holding move-only ReuseBuffer members.
+    using GravityDevice = ppb::alpakaBackend::Device;
+    using GravityVertexMirror = decltype(alpaka::onHost::allocOrReuse(
+        std::declval<GravityDevice const &>(), std::declval<std::vector<Array3> const &>(), alpaka::access::read));
+    using GravityFaceMirror = decltype(alpaka::onHost::allocOrReuse(
+        std::declval<GravityDevice const &>(), std::declval<std::vector<IndexArray3> const &>(),
+        alpaka::access::read));
+    using GravityNormalsBuffer = decltype(alpaka::onHost::alloc<Array3>(
+        std::declval<GravityDevice const &>(), std::declval<alpaka::Vec<std::size_t, 1u> const &>()));
+    using GravityPartialsBuffer = decltype(alpaka::onHost::allocMapped<GravityModelResult>(
+        std::declval<GravityDevice const &>(), std::declval<alpaka::Vec<std::size_t, 1u> const &>()));
+    using GravityStorageT =
+        GravityStorage<GravityVertexMirror, GravityFaceMirror, GravityNormalsBuffer, GravityPartialsBuffer>;
+
+    inline GravityStorageT makeGravityStorage(std::vector<Array3> const &Vertices, std::vector<IndexArray3> const &Faces,
                                    ppb::alpakaBackend::Device const &device, ppb::alpakaBackend::Queue const &queue) {
-        auto verticesM = ppb::alpakaBackend::getMirror(Vertices, queue);
-        auto facesM = ppb::alpakaBackend::getMirror(Faces, queue);
+        auto verticesM = alpaka::onHost::allocOrReuse(device, Vertices, alpaka::access::read);
+        auto facesM = alpaka::onHost::allocOrReuse(device, Faces, alpaka::access::read);
+        verticesM.copyIn(queue);
+        facesM.copyIn(queue);
         auto normals = alpaka::onHost::alloc<Array3>(device, static_cast<Idx>(Faces.size()));
         auto frameSpec = evaluationFrameSpec(device, static_cast<Idx>(Faces.size()));
         auto evaluationBlockCount = static_cast<Idx>(frameSpec.getNumFrames().product());
@@ -336,17 +354,16 @@ namespace {
         // Pinned and mapped: the kernel writes the per-block partials straight into
         // this host buffer, so no device-to-host copy is needed per evaluation.
         auto partials = alpaka::onHost::allocMapped<GravityModelResult>(device, evaluationBlockCount);
-        return GravityStorage{std::move(verticesM),       std::move(facesM),    std::move(normals),
+        return GravityStorageT{std::move(verticesM),  std::move(facesM),    std::move(normals),
                               std::move(partials),        evaluationBlockCount, evaluationFrameExtent,
                               evaluationDynSharedMemBytes};
     }
 
-    template <typename T_Storage>
     class GravityEvaluable : public GravityEvaluableBase {
     public:
         GravityEvaluable(const std::vector<Array3> &Vertices, const std::vector<IndexArray3> &Faces,
                          const double density, ppb::alpakaBackend::Device device, ppb::alpakaBackend::Queue queue,
-                         T_Storage storage) :
+                         GravityStorageT storage) :
             GravityEvaluableBase(Vertices, Faces, density), _device(std::move(device)), _queue(std::move(queue)),
             _storage(std::move(storage)) {
             init();
@@ -356,8 +373,8 @@ namespace {
             PPB_MARKER_GPU_SCOPE("evaluate");
 
             const Idx num_faces = _faces.size();
-            EvalReduceKernel evalReduceKernel{alpaka::makeView(_storage.verticesM),
-                                              alpaka::makeView(_storage.facesM),
+            EvalReduceKernel evalReduceKernel{_storage.verticesM.getView(),
+                                              _storage.facesM.getView(),
                                               alpaka::makeView(_storage.normals),
                                               Point[0],
                                               Point[1],
@@ -386,14 +403,14 @@ namespace {
             NormalKernel normalKernel;
             auto frameSpec = cachedFrameSpec(_storage.evaluationBlockCount, _storage.evaluationFrameExtent);
             _queue.enqueue(frameSpec,
-                           alpaka::KernelBundle{normalKernel, alpaka::makeView(_storage.verticesM),
-                                                alpaka::makeView(_storage.facesM), _storage.normals, num_faces});
+                           alpaka::KernelBundle{normalKernel, _storage.verticesM.getView(),
+                                                _storage.facesM.getView(), _storage.normals, num_faces});
             alpaka::onHost::wait(_queue);
         }
 
         ppb::alpakaBackend::Device _device;
         ppb::alpakaBackend::Queue _queue;
-        T_Storage _storage;
+        GravityStorageT _storage;
     };
 } // namespace
 
@@ -405,6 +422,6 @@ std::unique_ptr<GravityEvaluableBase> create_gravity_evaluable(const std::vector
     auto device = ppb::alpakaBackend::makeDevice();
     auto queue = ppb::alpakaBackend::makeQueue(device);
     auto storage = makeGravityStorage(Vertices, Faces, device, queue);
-    return std::make_unique<GravityEvaluable<decltype(storage)>>(Vertices, Faces, density, std::move(device),
-                                                                 std::move(queue), std::move(storage));
+    return std::make_unique<GravityEvaluable>(Vertices, Faces, density, std::move(device), std::move(queue),
+                                              std::move(storage));
 }

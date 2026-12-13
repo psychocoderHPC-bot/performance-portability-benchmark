@@ -70,16 +70,18 @@ else()
 endif()
 
 set(PPB_ALPAKA_SOURCE_DIR "" CACHE PATH
-    "Existing Alpaka v3 source tree. If empty, the pinned dev_v3.x commit is fetched.")
+    "Existing Alpaka v3 source tree. If empty, the pinned Alpaka buffer-reuse commit is fetched.")
 
 if(PPB_ALPAKA_SOURCE_DIR)
     add_subdirectory("${PPB_ALPAKA_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/alpaka")
 else()
     include(FetchContent)
+    # Alpaka PR #29 (branch rb-reuse-buffer) provides onHost::allocOrReuse and
+    # onHost::ReuseBuffer. Pinned to the latest head of that PR.
     FetchContent_Declare(
         alpaka
-        GIT_REPOSITORY https://github.com/alpaka-group/alpaka.git
-        GIT_TAG f008697fe6c9efc0e7ecad546cf25c93754e8fa9
+        GIT_REPOSITORY https://github.com/psychocoderHPC-bot/alpaka.git
+        GIT_TAG 9ec33b31b2867caf68a8a3e76e49ad31e9626869
     )
     FetchContent_MakeAvailable(alpaka)
 endif()

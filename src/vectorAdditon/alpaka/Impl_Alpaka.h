@@ -13,9 +13,9 @@
 namespace ppb {
     /** Alpaka v3 vector addition.
      *
-     * The inputs use getMirror: a host view on the host, an allocated device buffer otherwise.
-     * The result uses getResultMirror and is copied back only for non-host queues. The addition
-     * runs through alpaka's onHost::transform algorithm.
+     * The inputs and the result use onHost::allocOrReuse, which borrows the
+     * host vector on the host and allocates device storage otherwise. The
+     * addition runs through alpaka's onHost::transform algorithm.
      */
     template <typename FloatType>
     struct AlpakaImpl {
@@ -26,30 +26,27 @@ namespace ppb {
 
         std::pair<std::vector<float_type>, double> operator()(const std::vector<float_type> &a,
                                                               const std::vector<float_type> &b) {
-            using IdxVec = alpaka::Vec<std::size_t, 1u>;
             const std::size_t size = a.size();
-            IdxVec const extent{size};
 
-            auto mirrorA = ppb::alpakaBackend::getMirror(a, queue);
-            auto mirrorB = ppb::alpakaBackend::getMirror(b, queue);
+            auto mirrorA = alpaka::onHost::allocOrReuse(device, a, alpaka::access::read);
+            auto mirrorB = alpaka::onHost::allocOrReuse(device, b, alpaka::access::read);
 
             std::vector<float_type> result(size);
-            auto resultMirror = ppb::alpakaBackend::getResultMirror(result, queue, extent);
+            auto resultMirror = alpaka::onHost::allocOrReuse(device, result, alpaka::access::write);
+
+            mirrorA.copyIn(queue);
+            mirrorB.copyIn(queue);
 
             const auto start = std::chrono::high_resolution_clock::now();
-            alpaka::onHost::transform(queue, alpakaBackend::computeExec, resultMirror, std::plus{}, mirrorA,
-                                      mirrorB);
+            alpaka::onHost::transform(queue, alpakaBackend::computeExec, resultMirror.getView(), std::plus{},
+                                      mirrorA.getView(), mirrorB.getView());
             alpaka::onHost::wait(queue);
             const auto end = std::chrono::high_resolution_clock::now();
             const double elapsed_nanoseconds =
                 static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
 
-            using QueueApi = ALPAKA_TYPEOF(queue.getApi());
-            if constexpr (!(alpaka::api::host == QueueApi{})) {
-                auto resultView = alpaka::makeView(alpaka::api::host, result.data(), extent);
-                alpaka::onHost::memcpy(queue, resultView, resultMirror);
-                alpaka::onHost::wait(queue);
-            }
+            resultMirror.copyBack(queue);
+            alpaka::onHost::wait(queue);
             return std::make_pair(std::move(result), elapsed_nanoseconds);
         }
 
