@@ -1,5 +1,7 @@
 #include "common/Profiling.h"
-#include "benchmark/benchmark.h"
+
+#include <benchmark/benchmark.h>
+
 #include "matrixMultiplication/alpaka/Impl_Alpaka.h"
 #include "matrixMultiplication/MatrixMultiplication.h"
 
@@ -12,7 +14,8 @@ BENCHMARK(ppb::MatrixMultiplication<ppb::ImplAlpaka<ppb::MatrixMultiplicationBen
 #endif
     ->Complexity();
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv)
+{
     ppb::MatrixMultiplicationBenchmarkConf::addContext("Alpaka");
     benchmark::MaybeReenterWithoutASLR(argc, argv);
     ppb::profiling::initialize(&argc, argv);

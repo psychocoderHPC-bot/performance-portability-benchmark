@@ -81,7 +81,7 @@ option(PPB_ENABLE_Raja "Enable RAJA Target" OFF)
 option(PPB_ENABLE_CUDA "Enable Cuda and Thrust Targets" ${CUDAToolkit_FOUND})
 option(PPB_ENABLE_HIP "Enable Hip Targets" ${HIP_FOUND})
 option(PPB_ENABLE_Metal "Enable MetalCpp (Only on macOS!)" OFF)
-option(PPB_ENABLE_Alpaka "Enable Alpaka" OFF)
+option(PPB_ENABLE_Alpaka "Enable Alpaka v3" OFF)
 
 option(PPB_ENABLE_VectorAddition "Enable VectorAddition Benchmarks" ON)
 option(PPB_ENABLE_MatrixMultiplication "Enable MatrixMultiplication Benchmarks" ON)
@@ -244,6 +244,10 @@ if (${PPB_ENABLE_Raja})
     include(raja)
 endif()
 
+if (${PPB_ENABLE_Alpaka})
+    include(alpaka)
+endif()
+
 if (${PPB_ENABLE_AdaptiveCpp})
     if (CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
         # icpx compiles the SYCL (acpp) sources natively; provide the configurable
@@ -256,10 +260,6 @@ endif ()
 
 if (${PPB_ENABLE_Metal})
     include(metal)
-endif ()
-
-if (${PPB_ENABLE_Alpaka})
-    include(alpaka)
 endif ()
 
 # Vulkan Inclusion

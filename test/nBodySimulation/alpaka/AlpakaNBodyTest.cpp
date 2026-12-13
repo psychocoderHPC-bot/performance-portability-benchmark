@@ -9,8 +9,6 @@ TEST_P(NBodyTest, ImplAlpaka_Implementation) {
     this->runTest<ppb::ImplAlpaka<float>>(size);
 }
 
-TEST_F(NBodyEnergyTest, ImplAlpaka_EnergyConservation) {
-    this->runEnergyConservationTest<ppb::ImplAlpaka<float>>();
-}
+TEST_F(NBodyEnergyTest, ImplAlpaka_EnergyConservation) { this->runEnergyConservationTest<ppb::ImplAlpaka<float>>(); }
 
 INSTANTIATE_TEST_SUITE_P(BySize, NBodyTest, ::testing::Values(10, 100, 1000));
