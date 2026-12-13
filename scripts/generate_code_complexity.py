@@ -112,7 +112,10 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
         ("Vulkan", "vulkan,glsl", "vulkan"),
     )
     for framework, dialect, directory in vector_single:
-        entries.append(impl("VecAdd", framework, dialect, *files_below(source, f"vectorAdditon/{directory}")))
+        sources = list(files_below(source, f"vectorAdditon/{directory}"))
+        if framework == "Alpaka":
+            sources.append("common/alpaka/Runtime.h")
+        entries.append(impl("VecAdd", framework, dialect, *sources))
     vector_cuda_header = "vectorAdditon/cuda/Implementations.cuh"
     entries.extend(
         (
@@ -151,6 +154,8 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
         sources = list(files_below(source, f"matrixMultiplication/{directory}"))
         if framework == "Boost":
             sources.append("matrixMultiplication/opencl/MatrixMultiplication.cl")
+        if framework == "Alpaka":
+            sources.append("common/alpaka/Runtime.h")
         entries.append(impl("MatrixMultiplication", framework, dialect, *sources))
     entries.extend(
         (
@@ -206,10 +211,19 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
         ("Stdpar", "stdpar", "stdpar"),
     )
     for framework, dialect, directory in nbody_single:
+        if framework == "Alpaka":
+            # Alpaka has one N-body implementation; added explicitly below.
+            continue
         sources = list(files_below(source, f"nBodySimulation/{directory}"))
         if framework == "Boost":
             sources.append("nBodySimulation/opencl/ForceKernel.cl")
         entries.append(impl("NBody", framework, dialect, *sources))
+    entries.append(impl(
+        "NBody", "Alpaka", "alpaka",
+        "nBodySimulation/alpaka/NBodyAlpaka.cpp",
+        "nBodySimulation/alpaka/Impl_Alpaka.h",
+        "common/alpaka/Runtime.h",
+    ))
     kokkos_base = (
         "nBodySimulation/kokkos/Impl_Kokkos.cpp",
         "nBodySimulation/kokkos/Impl_Kokkos.h",
@@ -262,6 +276,8 @@ def implementation_manifest(source: Path) -> tuple[Implementation, ...]:
         sources = list(files_below(source, f"polyhedralGravity/{directory}"))
         if framework == "Boost":
             sources.extend(files_below(source, "polyhedralGravity/opencl/kernel"))
+        if framework == "Alpaka":
+            sources.append("common/alpaka/Runtime.h")
         entries.append(impl("PolyhedralGravity", framework, dialect, *sources))
     entries.extend(
         (
